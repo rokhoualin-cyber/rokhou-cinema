@@ -1,1 +1,86 @@
+name: ROKHOU CINEMA Android APK
 
+on:
+  push:
+    branches:
+      - main
+      - fix/rokhou-build-workflow
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rokhou-cinema-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build and validate ROKHOU CINEMA
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify and extract source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s rokhou-cinema-source.zip
+          unzip -t rokhou-cinema-source.zip
+          mkdir -p app
+          unzip -q rokhou-cinema-source.zip -d app
+          test -s app/package.json
+          test -s app/pnpm-lock.yaml
+          test -s app/scripts/build-apk.sh
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: ''
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.5
+          run_install: false
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies
+        working-directory: app
+        run: pnpm install --frozen-lockfile
+
+      - name: Build web application
+        working-directory: app
+        run: pnpm run build
+
+      - name: Build Android APK
+        working-directory: app
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x scripts/build-apk.sh
+          bash scripts/build-apk.sh
+          find . -type f -name '*.apk' -print
+          test -n "$(find . -type f -name '*.apk' -print -quit)"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ROKHOU-CINEMA-debug-apk
+          path: app/**/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 30
