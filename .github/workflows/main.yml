@@ -72,6 +72,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          pnpm config set ignore-workspace-root-check true
           chmod +x scripts/build-apk.sh
           bash scripts/build-apk.sh
           find . -type f -name '*.apk' -print
