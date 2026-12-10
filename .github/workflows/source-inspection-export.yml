@@ -1,0 +1,30 @@
+name: Temporary source inspection export
+
+on:
+  push:
+    branches:
+      - inspect-source-archive
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and extract source
+        run: |
+          set -euo pipefail
+          test -s rokhou-cinema-source.zip
+          unzip -t rokhou-cinema-source.zip
+          mkdir -p extracted
+          unzip -q rokhou-cinema-source.zip -d extracted
+          find extracted -maxdepth 3 -type f | sort | head -200
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ROKHOU-CINEMA-source-for-inspection
+          path: |
+            rokhou-cinema-source.zip
+            extracted/
+          retention-days: 2
