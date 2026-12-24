@@ -47,6 +47,7 @@ object CatalogData {
         Country("GB", LocalizedText("بريطانيا", "Royaume-Uni", "United Kingdom"), "🇬🇧"),
         Country("TR", LocalizedText("تركيا", "Turquie", "Turkey"), "🇹🇷"),
         Country("US", LocalizedText("الولايات المتحدة", "États-Unis", "United States"), "🇺🇸"),
+        Country("INT", LocalizedText("دولي", "International", "International"), "🌐"),
     )
 
     val bouquets: List<Bouquet> = listOf(

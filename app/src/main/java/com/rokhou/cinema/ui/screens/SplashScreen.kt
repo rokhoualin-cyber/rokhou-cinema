@@ -1,17 +1,11 @@
 package com.rokhou.cinema.ui.screens
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,27 +25,28 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import com.rokhou.cinema.R
 import com.rokhou.cinema.ui.theme.CinemaBg
 import com.rokhou.cinema.ui.theme.CinemaGold
+import com.rokhou.cinema.ui.theme.CinemaGoldLight
 import com.rokhou.cinema.ui.theme.CinemaIvory
-import com.rokhou.cinema.ui.theme.CinemaMuted
-import com.rokhou.cinema.ui.theme.CinemaSubtext
+import com.rokhou.cinema.ui.theme.CinemaSilver
 import kotlinx.coroutines.delay
 
 @Composable
@@ -61,42 +56,26 @@ fun SplashScreen(
     skipLabel: String,
     onFinished: () -> Unit,
 ) {
+    val alpha = remember { Animatable(0f) }
+    val scale = remember { Animatable(0.92f) }
+    val progress = remember { Animatable(0f) }
+
     LaunchedEffect(Unit) {
-        delay(2_200)
+        alpha.animateTo(1f, tween(520))
+        scale.animateTo(1f, tween(650))
+    }
+    LaunchedEffect(Unit) {
+        progress.animateTo(1f, tween(1_850))
+        delay(120)
         onFinished()
     }
 
-    val transition = rememberInfiniteTransition(label = "splash")
-    val beamAlpha by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.85f,
-        animationSpec = infiniteRepeatable(tween(1_400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "beam_alpha",
-    )
-    val progress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2_200, easing = LinearEasing), RepeatMode.Restart),
-        label = "progress",
-    )
-
-    val previewPainter = if (LocalInspectionMode.current) painterResource(R.drawable.img_splash_cinema) else null
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(CinemaBg)
-            .clickable(onClick = onFinished),
-    ) {
-        AsyncImage(
-            model = R.drawable.img_splash_cinema,
-            contentDescription = appName,
-            placeholder = previewPainter,
-            error = previewPainter,
+    Box(modifier = Modifier.fillMaxSize().background(CinemaBg)) {
+        Image(
+            painter = painterResource(R.drawable.img_splash_cinema),
+            contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .alpha(0.75f),
+            modifier = Modifier.fillMaxSize(),
         )
         Box(
             modifier = Modifier
@@ -104,106 +83,121 @@ fun SplashScreen(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            CinemaBg.copy(alpha = 0.55f),
-                            CinemaBg.copy(alpha = 0.35f),
-                            CinemaBg.copy(alpha = 0.92f),
+                            CinemaBg.copy(alpha = 0.45f),
+                            CinemaBg.copy(alpha = 0.68f),
+                            CinemaBg.copy(alpha = 0.96f),
                         )
                     )
                 )
         )
-        // Subtle spotlight halo
+
         Box(
             modifier = Modifier
-                .align(Alignment.Center)
-                .size(280.dp)
-                .background(
-                    Brush.radialGradient(
-                        listOf(CinemaGold.copy(alpha = 0.22f * beamAlpha), Color.Transparent)
-                    )
-                )
-        )
-        // Skip action
-        TextButton(
-            onClick = onFinished,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .safeDrawingPadding()
-                .padding(12.dp)
-                .testTag("splash_skip_button"),
+                .fillMaxSize()
+                .safeDrawingPadding(),
         ) {
-            Text(skipLabel, color = CinemaSubtext, style = MaterialTheme.typography.labelLarge)
-        }
-        // Center brand
-        Column(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Surface(
-                color = CinemaBg.copy(alpha = 0.72f),
-                border = BorderStroke(1.dp, CinemaGold.copy(alpha = 0.55f)),
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.size(84.dp),
+            TextButton(
+                onClick = onFinished,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(16.dp)
+                    .testTag("splash_skip_button"),
             ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_launcher_art),
-                    contentDescription = appName,
-                    contentScale = ContentScale.Crop,
+                Surface(
+                    color = Color.Black.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, CinemaGold.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(999.dp),
+                ) {
+                    Text(
+                        text = skipLabel,
+                        color = CinemaGoldLight,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 32.dp)
+                    .alpha(alpha.value)
+                    .scale(scale.value),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(20.dp)),
+                        .size(104.dp)
+                        .shadow(24.dp, RoundedCornerShape(26.dp), ambientColor = CinemaGold, spotColor = CinemaGold)
+                        .clip(RoundedCornerShape(26.dp))
+                        .border(
+                            1.5.dp,
+                            Brush.linearGradient(listOf(CinemaGoldLight, CinemaGold, CinemaSilver.copy(alpha = 0.6f))),
+                            RoundedCornerShape(26.dp),
+                        ),
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_launcher_art),
+                        contentDescription = appName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                Spacer(Modifier.height(22.dp))
+                Text(
+                    text = appName,
+                    style = MaterialTheme.typography.displaySmall.copy(
+                        letterSpacing = 3.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    ),
+                    color = CinemaGoldLight,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = tagline,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = CinemaSilver.copy(alpha = 0.92f),
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(24.dp))
+                Box(
+                    modifier = Modifier
+                        .width(120.dp)
+                        .height(2.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color.Transparent, CinemaGoldLight, CinemaSilver, Color.Transparent)
+                            )
+                        )
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "v1.1.1",
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.sp),
+                    color = CinemaIvory.copy(alpha = 0.65f),
                 )
             }
-            Text(
-                text = "ROKHOU",
-                style = MaterialTheme.typography.displayLarge,
-                color = CinemaIvory,
-                letterSpacing = 6.sp,
-                fontWeight = FontWeight.ExtraBold,
-            )
-            Box(
+
+            Column(
                 modifier = Modifier
-                    .width(90.dp)
-                    .height(1.5.dp)
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(Color.Transparent, CinemaGold, Color.Transparent)
-                        )
-                    )
-            )
-            Text(
-                text = "CINEMA",
-                style = MaterialTheme.typography.titleLarge,
-                color = CinemaGold,
-                letterSpacing = 8.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = tagline,
-                style = MaterialTheme.typography.bodyMedium,
-                color = CinemaSubtext,
-            )
-        }
-        // Bottom loading line
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .safeDrawingPadding()
-                .padding(bottom = 36.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            LinearProgressIndicator(
-                progress = { progress },
-                color = CinemaGold,
-                trackColor = CinemaMuted,
-                modifier = Modifier
-                    .width(160.dp)
-                    .height(2.5.dp)
-                    .clip(RoundedCornerShape(2.dp)),
-            )
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 48.dp, vertical = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                LinearProgressIndicator(
+                    progress = { progress.value },
+                    color = CinemaGoldLight,
+                    trackColor = CinemaIvory.copy(alpha = 0.14f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                )
+            }
         }
     }
 }

@@ -25,6 +25,10 @@ data class LocalizedText(
         AppLanguage.FR -> fr
         AppLanguage.EN -> en
     }
+
+    companion object {
+        fun uniform(text: String) = LocalizedText(text, text, text)
+    }
 }
 
 @Serializable
@@ -54,21 +58,44 @@ data class Subscription(
     val macAddress: String = "",
     val expiresAt: String = "",
     val channelCount: Int = 0,
+    val movieCount: Int = 0,
+    val seriesCount: Int = 0,
     val isActive: Boolean = false,
     val status: SubscriptionStatus = SubscriptionStatus.ACTIVE,
+    val lastSyncedAt: Long = 0L,
+    val lastError: String = "",
 ) {
-    fun resolvedStreamUrl(): String? {
+    fun normalizedBaseUrl(): String = serverUrl.trim().trimEnd('/')
+
+    fun normalizedM3uUrl(): String = m3uUrl.trim()
+
+    fun dedupKey(): String {
         return when (type) {
-            SubscriptionType.M3U, SubscriptionType.M3U8 -> m3uUrl.trim().takeIf { it.startsWith("http") }
-            SubscriptionType.XTREAM -> {
-                val base = serverUrl.trim().trimEnd('/')
-                if (base.startsWith("http") && username.isNotBlank() && password.isNotBlank()) {
-                    "$base/live/$username/$password/1.m3u8"
-                } else null
-            }
-            SubscriptionType.STALKER -> serverUrl.trim().takeIf { it.startsWith("http") }
+            SubscriptionType.XTREAM -> "xtream|${normalizedBaseUrl().lowercase()}|${username.trim().lowercase()}"
+            SubscriptionType.M3U -> "m3u|${normalizedM3uUrl().lowercase()}"
+            SubscriptionType.M3U8 -> "m3u8|${normalizedM3uUrl().lowercase()}"
+            SubscriptionType.STALKER -> "stalker|${normalizedBaseUrl().lowercase()}|${macAddress.trim().uppercase()}"
         }
     }
+
+    fun resolvedStreamUrl(): String? {
+        return when (type) {
+            SubscriptionType.M3U, SubscriptionType.M3U8 ->
+                normalizedM3uUrl().takeIf { isValidHttpUrl(it) }
+            SubscriptionType.XTREAM -> null // Individual channels/movies/episodes carry exact stream URLs
+            SubscriptionType.STALKER ->
+                normalizedBaseUrl().takeIf { isValidHttpUrl(it) }
+        }
+    }
+}
+
+fun isValidHttpUrl(raw: String): Boolean {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return false
+    val lower = trimmed.lowercase()
+    return (lower.startsWith("http://") || lower.startsWith("https://")) &&
+        !lower.contains(' ') &&
+        trimmed.length > 10
 }
 
 @Serializable
@@ -88,8 +115,50 @@ data class WatchProgress(
     val durationMinutes: Int,
     val hue: Float,
     val posterUrl: String = "",
+    val streamUrl: String? = null,
     val updatedAt: Long = System.currentTimeMillis(),
 )
+
+@Serializable
+data class UserProfile(
+    val id: String,
+    val name: String,
+    val avatarHue: Float = 40f,
+    val isKids: Boolean = false,
+) {
+    val initials: String
+        get() = name.trim()
+            .split(Regex("\\s+"))
+            .filter { it.isNotEmpty() }
+            .take(2)
+            .joinToString("") { it.first().uppercase() }
+            .ifBlank { "R" }
+}
+
+@Serializable
+enum class BackgroundSection(val routeKey: String) {
+    HOME("home"),
+    LIVE("live"),
+    MOVIES("films"),
+    SERIES("series"),
+    SPORTS("sport"),
+    MUSIC("music"),
+    SETTINGS("settings");
+
+    companion object {
+        fun forRoute(route: String): BackgroundSection = when (route) {
+            "live" -> LIVE
+            "films" -> MOVIES
+            "series" -> SERIES
+            "sport" -> SPORTS
+            "music" -> MUSIC
+            "settings", "subscriptions", "pair", "about" -> SETTINGS
+            "kids" -> HOME
+            "search" -> MOVIES
+            else -> HOME
+        }
+    }
+}
 
 @Serializable
 data class AppSettings(
@@ -99,6 +168,9 @@ data class AppSettings(
     val audioLanguage: String = "ar",
     val subtitleLanguage: String = "off",
     val backgroundRotation: Boolean = true,
+    val ambientMotion: Boolean = true,
+    val selectedBackgrounds: Map<String, String> = emptyMap(),
+    val activeProfileId: String = "default",
     val remoteSensitivity: String = "normal",
     val parentalPin: String = "1234",
     val parentalLocked: Boolean = true,
@@ -118,6 +190,7 @@ data class Bouquet(
     val adult: Boolean = false,
 )
 
+@Serializable
 data class Channel(
     val id: String,
     val name: String,
@@ -126,8 +199,14 @@ data class Channel(
     val quality: String,
     val number: Int,
     val hue: Float,
+    val streamUrl: String? = null,
+    val logoUrl: String? = null,
+    val groupTitle: String? = null,
+    val nowPlaying: String? = null,
+    val nextPlaying: String? = null,
 )
 
+@Serializable
 data class Film(
     val id: String,
     val title: LocalizedText,
@@ -142,20 +221,26 @@ data class Film(
     val backdrop: String,
     val hue: Float,
     val localBackdropRes: Int? = null,
+    val streamUrl: String? = null,
+    val groupTitle: String? = null,
 )
 
+@Serializable
 data class Episode(
     val id: String,
     val number: Int,
     val title: LocalizedText,
     val duration: Int,
+    val streamUrl: String? = null,
 )
 
+@Serializable
 data class Season(
     val number: Int,
     val episodes: List<Episode>,
 )
 
+@Serializable
 data class SeriesItem(
     val id: String,
     val title: LocalizedText,
@@ -169,9 +254,20 @@ data class SeriesItem(
     val backdrop: String,
     val hue: Float,
     val seasons: List<Season>,
+    val remoteSeriesId: String? = null,
+    val groupTitle: String? = null,
 ) {
     val totalEpisodes: Int get() = seasons.sumOf { it.episodes.size }
 }
+
+@Serializable
+data class ImportedPlaylist(
+    val subscriptionId: String,
+    val channels: List<Channel> = emptyList(),
+    val movies: List<Film> = emptyList(),
+    val series: List<SeriesItem> = emptyList(),
+    val syncedAt: Long = System.currentTimeMillis(),
+)
 
 data class MatchItem(
     val id: String,
@@ -209,4 +305,6 @@ data class PlaybackRequest(
     val isLive: Boolean = false,
     val posterUrl: String = "",
     val streamUrl: String? = null,
+    val channelList: List<Channel> = emptyList(),
+    val currentChannelIndex: Int = -1,
 )

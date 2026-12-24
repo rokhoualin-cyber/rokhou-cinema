@@ -1,5 +1,6 @@
 package com.rokhou.cinema
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -13,6 +14,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,15 +35,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Subscriptions
@@ -52,13 +59,17 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SportsSoccer
 import androidx.compose.material.icons.outlined.Subscriptions
 import androidx.compose.material.icons.outlined.Tv
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
@@ -72,6 +83,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -82,6 +94,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -92,18 +105,24 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rokhou.cinema.model.AppLanguage
+import com.rokhou.cinema.model.BackgroundSection
 import com.rokhou.cinema.model.Film
 import com.rokhou.cinema.model.SeriesItem
 import com.rokhou.cinema.ui.RokhouViewModel
+import com.rokhou.cinema.ui.components.CinematicBackgroundHost
 import com.rokhou.cinema.ui.components.FilmDetailSheet
 import com.rokhou.cinema.ui.components.PlayerOverlay
+import com.rokhou.cinema.ui.components.ProfileAvatarBadge
 import com.rokhou.cinema.ui.components.SeriesDetailSheet
+import com.rokhou.cinema.ui.components.cinemaFocusHighlight
 import com.rokhou.cinema.ui.screens.AboutScreen
 import com.rokhou.cinema.ui.screens.FilmsScreen
 import com.rokhou.cinema.ui.screens.HomeScreen
 import com.rokhou.cinema.ui.screens.KidsScreen
 import com.rokhou.cinema.ui.screens.LiveTvScreen
+import com.rokhou.cinema.ui.screens.MusicScreen
 import com.rokhou.cinema.ui.screens.PairScreen
+import com.rokhou.cinema.ui.screens.SearchScreen
 import com.rokhou.cinema.ui.screens.SeriesScreen
 import com.rokhou.cinema.ui.screens.SettingsScreen
 import com.rokhou.cinema.ui.screens.SplashScreen
@@ -111,11 +130,14 @@ import com.rokhou.cinema.ui.screens.SportScreen
 import com.rokhou.cinema.ui.screens.SubscriptionsScreen
 import com.rokhou.cinema.ui.theme.CinemaBg
 import com.rokhou.cinema.ui.theme.CinemaBorder
+import com.rokhou.cinema.ui.theme.CinemaGlass
+import com.rokhou.cinema.ui.theme.CinemaGlassStrong
 import com.rokhou.cinema.ui.theme.CinemaGold
+import com.rokhou.cinema.ui.theme.CinemaGoldLight
 import com.rokhou.cinema.ui.theme.CinemaIvory
-import com.rokhou.cinema.ui.theme.CinemaMuted
 import com.rokhou.cinema.ui.theme.CinemaOnGold
 import com.rokhou.cinema.ui.theme.CinemaSecondary
+import com.rokhou.cinema.ui.theme.CinemaSilver
 import com.rokhou.cinema.ui.theme.CinemaSubtext
 import com.rokhou.cinema.ui.theme.RokhouCinemaTheme
 
@@ -135,7 +157,9 @@ private val PrimaryDestinations = listOf(
 
 private val SecondaryDestinations = listOf(
     NavDestination("sport", "nav.sport", Icons.Filled.SportsSoccer, Icons.Outlined.SportsSoccer),
+    NavDestination("music", "nav.music", Icons.Filled.MusicNote, Icons.Outlined.MusicNote),
     NavDestination("kids", "nav.kids", Icons.Filled.ChildCare, Icons.Outlined.ChildCare),
+    NavDestination("search", "nav.search", Icons.Filled.Search, Icons.Outlined.Search),
     NavDestination("subscriptions", "nav.subs", Icons.Filled.Subscriptions, Icons.Outlined.Subscriptions),
     NavDestination("pair", "nav.pair", Icons.Filled.QrCode2, Icons.Outlined.QrCode2),
     NavDestination("settings", "nav.settings", Icons.Filled.Settings, Icons.Outlined.Settings),
@@ -145,33 +169,67 @@ private val SecondaryDestinations = listOf(
 private val AllDestinations = PrimaryDestinations + SecondaryDestinations
 
 class MainActivity : ComponentActivity() {
+    private var incomingPairCode by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        extractPairingCode(intent)
         setContent {
             val vm: RokhouViewModel = viewModel()
             val state by vm.uiState.collectAsStateWithLifecycle()
 
             RokhouCinemaTheme(isRtl = state.lang.isRtl) {
-                RokhouAppRoot(vm = vm)
+                RokhouAppRoot(
+                    vm = vm,
+                    incomingPairCode = incomingPairCode,
+                    onConsumePairCode = { incomingPairCode = null },
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractPairingCode(intent)
+    }
+
+    private fun extractPairingCode(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme.equals("rokhou", true) && data.host.equals("pair", true)) {
+            val code = data.lastPathSegment ?: data.toString()
+            if (code.isNotBlank()) incomingPairCode = code
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RokhouAppRoot(vm: RokhouViewModel) {
+private fun RokhouAppRoot(
+    vm: RokhouViewModel,
+    incomingPairCode: String? = null,
+    onConsumePairCode: () -> Unit = {},
+) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     var showSplash by rememberSaveable { mutableStateOf(true) }
     var currentRoute by rememberSaveable { mutableStateOf("home") }
     var showMoreSheet by remember { mutableStateOf(false) }
+    var showProfileDialog by remember { mutableStateOf(false) }
     var detailFilm by remember { mutableStateOf<Film?>(null) }
     var detailSeries by remember { mutableStateOf<SeriesItem?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(incomingPairCode) {
+        val raw = incomingPairCode ?: return@LaunchedEffect
+        vm.applyIncomingPairingCode(raw)
+        showSplash = false
+        currentRoute = "pair"
+        onConsumePairCode()
+    }
 
     LaunchedEffect(state.snackMessage) {
         val msg = state.snackMessage ?: return@LaunchedEffect
@@ -183,7 +241,21 @@ private fun RokhouAppRoot(vm: RokhouViewModel) {
         BackHandler { currentRoute = "home" }
     }
 
+    val activeBgSection = remember(currentRoute) { BackgroundSection.forRoute(currentRoute) }
+    val manualPresetId = state.settings.selectedBackgrounds[activeBgSection.name]
+
     Box(modifier = Modifier.fillMaxSize().background(CinemaBg)) {
+        // Dynamic 7-theme, 35-preset cinematic background system behind ALL screens
+        if (!showSplash) {
+            CinematicBackgroundHost(
+                section = activeBgSection,
+                manualPresetId = manualPresetId,
+                autoRotate = state.settings.backgroundRotation,
+                ambientMotion = state.settings.ambientMotion,
+                pauseMotion = state.activePlayback != null || showSplash,
+            )
+        }
+
         if (showSplash) {
             SplashScreen(
                 appName = state.t("app.name"),
@@ -197,78 +269,140 @@ private fun RokhouAppRoot(vm: RokhouViewModel) {
 
                 Row(modifier = Modifier.fillMaxSize()) {
                     if (useRail) {
-                        NavigationRail(
-                            containerColor = CinemaSecondary,
-                            contentColor = CinemaIvory,
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .windowInsetsPadding(WindowInsets.statusBars)
-                                .windowInsetsPadding(WindowInsets.navigationBars),
-                            header = {
-                                Image(
-                                    painter = painterResource(R.drawable.ic_launcher_art),
-                                    contentDescription = "ROKHOU CINEMA",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .padding(vertical = 12.dp)
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(10.dp)),
-                                )
-                            },
+                        Surface(
+                            color = CinemaGlassStrong,
+                            border = BorderStroke(1.dp, CinemaBorder.copy(alpha = 0.65f)),
+                            modifier = Modifier.fillMaxHeight(),
                         ) {
-                            AllDestinations.forEach { dest ->
-                                val selected = currentRoute == dest.route
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { currentRoute = dest.route },
-                                    icon = { Icon(if (selected) dest.selectedIcon else dest.unselectedIcon, state.t(dest.labelKey)) },
-                                    label = { Text(state.t(dest.labelKey), maxLines = 1) },
-                                    colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = CinemaOnGold,
-                                        selectedTextColor = CinemaGold,
-                                        indicatorColor = CinemaGold,
-                                        unselectedIconColor = CinemaSubtext,
-                                        unselectedTextColor = CinemaSubtext,
-                                    ),
-                                )
+                            NavigationRail(
+                                containerColor = Color.Transparent,
+                                contentColor = CinemaIvory,
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState())
+                                    .windowInsetsPadding(WindowInsets.statusBars)
+                                    .windowInsetsPadding(WindowInsets.navigationBars),
+                                header = {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.padding(vertical = 10.dp),
+                                    ) {
+                                        Image(
+                                            painter = painterResource(R.drawable.ic_launcher_art),
+                                            contentDescription = "ROKHOU CINEMA",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .border(1.dp, CinemaGoldLight.copy(alpha = 0.55f), RoundedCornerShape(10.dp)),
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .clickable { showProfileDialog = true }
+                                                .testTag("rail_profile_btn"),
+                                        ) {
+                                            ProfileAvatarBadge(profile = state.activeProfile, size = 34.dp, selected = true)
+                                        }
+                                    }
+                                },
+                            ) {
+                                AllDestinations.forEach { dest ->
+                                    val selected = currentRoute == dest.route
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { currentRoute = dest.route },
+                                        icon = { Icon(if (selected) dest.selectedIcon else dest.unselectedIcon, state.t(dest.labelKey)) },
+                                        label = { Text(state.t(dest.labelKey), maxLines = 1) },
+                                        colors = NavigationRailItemDefaults.colors(
+                                            selectedIconColor = CinemaOnGold,
+                                            selectedTextColor = CinemaGoldLight,
+                                            indicatorColor = CinemaGold,
+                                            unselectedIconColor = CinemaSilver.copy(alpha = 0.78f),
+                                            unselectedTextColor = CinemaSilver.copy(alpha = 0.78f),
+                                        ),
+                                        modifier = Modifier.testTag("rail_tab_${dest.route}"),
+                                    )
+                                }
                             }
                         }
                     }
 
                     Scaffold(
                         modifier = Modifier.weight(1f),
-                        containerColor = CinemaBg,
+                        containerColor = Color.Transparent,
                         contentWindowInsets = WindowInsets.safeDrawing,
                         snackbarHost = { SnackbarHost(snackbarHostState) },
                         topBar = {
                             if (currentRoute != "home") {
                                 Surface(
-                                    color = CinemaBg.copy(alpha = 0.94f),
+                                    color = CinemaGlassStrong,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .windowInsetsPadding(WindowInsets.statusBars),
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Image(
-                                                painter = painterResource(R.drawable.ic_launcher_art),
-                                                contentDescription = null,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier
-                                                    .size(26.dp)
-                                                    .clip(RoundedCornerShape(6.dp)),
-                                            )
-                                            Text("ROKHOU CINEMA", style = MaterialTheme.typography.titleMedium, color = CinemaGold, fontWeight = FontWeight.Bold)
+                                    Column {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.clickable { currentRoute = "home" },
+                                            ) {
+                                                Image(
+                                                    painter = painterResource(R.drawable.ic_launcher_art),
+                                                    contentDescription = null,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .size(26.dp)
+                                                        .clip(RoundedCornerShape(7.dp))
+                                                        .border(1.dp, CinemaGold.copy(alpha = 0.55f), RoundedCornerShape(7.dp)),
+                                                )
+                                                Text(
+                                                    text = "ROKHOU CINEMA",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = CinemaGoldLight,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                )
+                                            }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                IconButton(
+                                                    onClick = { currentRoute = "search" },
+                                                    modifier = Modifier.testTag("topbar_search_btn"),
+                                                ) {
+                                                    Icon(Icons.Filled.Search, contentDescription = state.t("nav.search"), tint = CinemaIvory)
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clickable { showProfileDialog = true }
+                                                        .padding(end = 2.dp)
+                                                        .testTag("topbar_profile_btn"),
+                                                ) {
+                                                    ProfileAvatarBadge(profile = state.activeProfile, size = 30.dp, selected = true)
+                                                }
+                                                LanguageQuickSwitch(
+                                                    current = state.lang,
+                                                    onSelect = { vm.setLanguage(it) },
+                                                )
+                                            }
                                         }
-                                        LanguageQuickSwitch(
-                                            current = state.lang,
-                                            onSelect = { vm.setLanguage(it) },
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(1.dp)
+                                                .background(
+                                                    Brush.horizontalGradient(
+                                                        listOf(Color.Transparent, CinemaGold.copy(alpha = 0.45f), CinemaSilver.copy(alpha = 0.35f), Color.Transparent)
+                                                    )
+                                                )
                                         )
                                     }
                                 }
@@ -276,43 +410,49 @@ private fun RokhouAppRoot(vm: RokhouViewModel) {
                         },
                         bottomBar = {
                             if (!useRail) {
-                                NavigationBar(
-                                    containerColor = CinemaSecondary,
-                                    contentColor = CinemaIvory,
-                                    windowInsets = WindowInsets.navigationBars,
+                                Surface(
+                                    color = CinemaGlassStrong,
+                                    border = BorderStroke(1.dp, CinemaBorder.copy(alpha = 0.7f)),
+                                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
                                 ) {
-                                    PrimaryDestinations.forEach { dest ->
-                                        val selected = currentRoute == dest.route
+                                    NavigationBar(
+                                        containerColor = Color.Transparent,
+                                        contentColor = CinemaIvory,
+                                        windowInsets = WindowInsets.navigationBars,
+                                    ) {
+                                        PrimaryDestinations.forEach { dest ->
+                                            val selected = currentRoute == dest.route
+                                            NavigationBarItem(
+                                                selected = selected,
+                                                onClick = { currentRoute = dest.route },
+                                                icon = { Icon(if (selected) dest.selectedIcon else dest.unselectedIcon, state.t(dest.labelKey)) },
+                                                label = { Text(state.t(dest.labelKey), maxLines = 1) },
+                                                colors = NavigationBarItemDefaults.colors(
+                                                    selectedIconColor = CinemaOnGold,
+                                                    selectedTextColor = CinemaGoldLight,
+                                                    indicatorColor = CinemaGold,
+                                                    unselectedIconColor = CinemaSilver.copy(alpha = 0.78f),
+                                                    unselectedTextColor = CinemaSilver.copy(alpha = 0.78f),
+                                                ),
+                                                modifier = Modifier.testTag("nav_tab_${dest.route}"),
+                                            )
+                                        }
+                                        val moreSelected = SecondaryDestinations.any { it.route == currentRoute }
                                         NavigationBarItem(
-                                            selected = selected,
-                                            onClick = { currentRoute = dest.route },
-                                            icon = { Icon(if (selected) dest.selectedIcon else dest.unselectedIcon, state.t(dest.labelKey)) },
-                                            label = { Text(state.t(dest.labelKey), maxLines = 1) },
+                                            selected = moreSelected,
+                                            onClick = { showMoreSheet = true },
+                                            icon = { Icon(if (moreSelected) Icons.Filled.Menu else Icons.Outlined.Menu, state.t("nav.more")) },
+                                            label = { Text(state.t("nav.more"), maxLines = 1) },
                                             colors = NavigationBarItemDefaults.colors(
                                                 selectedIconColor = CinemaOnGold,
-                                                selectedTextColor = CinemaGold,
+                                                selectedTextColor = CinemaGoldLight,
                                                 indicatorColor = CinemaGold,
-                                                unselectedIconColor = CinemaSubtext,
-                                                unselectedTextColor = CinemaSubtext,
+                                                unselectedIconColor = CinemaSilver.copy(alpha = 0.78f),
+                                                unselectedTextColor = CinemaSilver.copy(alpha = 0.78f),
                                             ),
-                                            modifier = Modifier.testTag("nav_tab_${dest.route}"),
+                                            modifier = Modifier.testTag("nav_tab_more"),
                                         )
                                     }
-                                    val moreSelected = SecondaryDestinations.any { it.route == currentRoute }
-                                    NavigationBarItem(
-                                        selected = moreSelected,
-                                        onClick = { showMoreSheet = true },
-                                        icon = { Icon(if (moreSelected) Icons.Filled.Menu else Icons.Outlined.Menu, state.t("nav.more")) },
-                                        label = { Text(state.t("nav.more"), maxLines = 1) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = CinemaOnGold,
-                                            selectedTextColor = CinemaGold,
-                                            indicatorColor = CinemaGold,
-                                            unselectedIconColor = CinemaSubtext,
-                                            unselectedTextColor = CinemaSubtext,
-                                        ),
-                                        modifier = Modifier.testTag("nav_tab_more"),
-                                    )
                                 }
                             }
                         },
@@ -340,9 +480,10 @@ private fun RokhouAppRoot(vm: RokhouViewModel) {
                                     )
                                     "live" -> LiveTvScreen(
                                         state = state,
-                                        onPlayChannel = { vm.playChannel(it) },
+                                        onPlayChannel = { ch, list -> vm.playChannel(ch, list) },
                                         onToggleFavorite = { vm.toggleFavorite(it) },
                                         onVerifyPin = { vm.unlockParental(it) },
+                                        onLockParental = { vm.lockParental() },
                                         contentPadding = screenPadding,
                                     )
                                     "films" -> FilmsScreen(
@@ -361,6 +502,22 @@ private fun RokhouAppRoot(vm: RokhouViewModel) {
                                         onToggleFavorite = { vm.toggleFavorite(it) },
                                         contentPadding = screenPadding,
                                     )
+                                    "music" -> MusicScreen(
+                                        state = state,
+                                        onPlayChannel = { ch, list -> vm.playChannel(ch, list) },
+                                        onToggleFavorite = { vm.toggleFavorite(it) },
+                                        contentPadding = screenPadding,
+                                    )
+                                    "search" -> SearchScreen(
+                                        state = state,
+                                        onPlayChannel = { ch, list -> vm.playChannel(ch, list) },
+                                        onOpenFilm = { detailFilm = it },
+                                        onOpenSeries = { detailSeries = it },
+                                        onToggleFavorite = { vm.toggleFavorite(it) },
+                                        onRecordSearch = { vm.recordSearch(it) },
+                                        onClearRecentSearches = { vm.clearRecentSearches() },
+                                        contentPadding = screenPadding,
+                                    )
                                     "kids" -> KidsScreen(
                                         state = state,
                                         onOpenFilm = { detailFilm = it },
@@ -373,6 +530,7 @@ private fun RokhouAppRoot(vm: RokhouViewModel) {
                                         onSaveSubscription = { id, name, type, server, user, pass, m3u, mac, exp ->
                                             vm.upsertSubscription(id, name, type, server, user, pass, m3u, mac, exp)
                                         },
+                                        onSync = { vm.syncSubscription(it) },
                                         onActivate = { vm.activateSubscription(it) },
                                         onDelete = { vm.deleteSubscription(it) },
                                         onRegeneratePairCode = { vm.regeneratePairingCode() },
@@ -402,6 +560,10 @@ private fun RokhouAppRoot(vm: RokhouViewModel) {
                                         state = state,
                                         onSetLanguage = { vm.setLanguage(it) },
                                         onUpdateSettings = { vm.updateSettings(it) },
+                                        onSelectBackground = { sec, id -> vm.selectBackground(sec, id) },
+                                        onAddProfile = { n, h, k -> vm.addProfile(n, h, k) },
+                                        onSwitchProfile = { vm.switchProfile(it) },
+                                        onDeleteProfile = { vm.deleteProfile(it) },
                                         onShowMessage = { vm.showSnack(it) },
                                         contentPadding = screenPadding,
                                     )
@@ -412,19 +574,19 @@ private fun RokhouAppRoot(vm: RokhouViewModel) {
                                 }
                             }
 
-                            // Floating brand & language chip on Home hero
+                            // Floating glass header on Home hero
                             if (currentRoute == "home") {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .windowInsetsPadding(WindowInsets.statusBars)
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Surface(
-                                        color = CinemaBg.copy(alpha = 0.65f),
-                                        border = BorderStroke(1.dp, CinemaGold.copy(alpha = 0.35f)),
+                                        color = CinemaGlassStrong,
+                                        border = BorderStroke(1.dp, CinemaGold.copy(alpha = 0.45f)),
                                         shape = RoundedCornerShape(999.dp),
                                     ) {
                                         Row(
@@ -443,15 +605,33 @@ private fun RokhouAppRoot(vm: RokhouViewModel) {
                                             Text(
                                                 text = "ROKHOU",
                                                 style = MaterialTheme.typography.labelLarge,
-                                                color = CinemaGold,
+                                                color = CinemaGoldLight,
                                                 fontWeight = FontWeight.ExtraBold,
                                             )
                                         }
                                     }
-                                    LanguageQuickSwitch(
-                                        current = state.lang,
-                                        onSelect = { vm.setLanguage(it) },
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        IconButton(
+                                            onClick = { currentRoute = "search" },
+                                            modifier = Modifier.testTag("home_search_btn"),
+                                        ) {
+                                            Icon(Icons.Filled.Search, contentDescription = state.t("nav.search"), tint = CinemaIvory)
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clickable { showProfileDialog = true }
+                                                .testTag("home_profile_btn"),
+                                        ) {
+                                            ProfileAvatarBadge(profile = state.activeProfile, size = 30.dp, selected = true)
+                                        }
+                                        LanguageQuickSwitch(
+                                            current = state.lang,
+                                            onSelect = { vm.setLanguage(it) },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -469,6 +649,7 @@ private fun RokhouAppRoot(vm: RokhouViewModel) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp)
                         .padding(bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -476,18 +657,20 @@ private fun RokhouAppRoot(vm: RokhouViewModel) {
                     Text(
                         text = state.t("app.name"),
                         style = MaterialTheme.typography.titleLarge,
-                        color = CinemaGold,
+                        color = CinemaGoldLight,
+                        fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                     SecondaryDestinations.forEach { dest ->
                         val selected = currentRoute == dest.route
                         Surface(
-                            color = if (selected) CinemaGold.copy(alpha = 0.16f) else Color.Transparent,
-                            border = BorderStroke(1.dp, if (selected) CinemaGold.copy(alpha = 0.45f) else CinemaBorder),
+                            color = if (selected) CinemaGold.copy(alpha = 0.18f) else CinemaGlass,
+                            border = BorderStroke(1.dp, if (selected) CinemaGoldLight.copy(alpha = 0.6f) else CinemaBorder),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
+                                .cinemaFocusHighlight(RoundedCornerShape(12.dp))
                                 .clickable {
                                     currentRoute = dest.route
                                     showMoreSheet = false
@@ -501,14 +684,14 @@ private fun RokhouAppRoot(vm: RokhouViewModel) {
                                 Icon(
                                     imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                     contentDescription = null,
-                                    tint = if (selected) CinemaGold else CinemaIvory,
+                                    tint = if (selected) CinemaGoldLight else CinemaIvory,
                                     modifier = Modifier.size(22.dp),
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Text(
                                     text = state.t(dest.labelKey),
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = if (selected) CinemaGold else CinemaIvory,
+                                    color = if (selected) CinemaGoldLight else CinemaIvory,
                                 )
                             }
                         }
@@ -517,12 +700,79 @@ private fun RokhouAppRoot(vm: RokhouViewModel) {
             }
         }
 
+        // Quick Profile Switcher Dialog
+        if (showProfileDialog) {
+            AlertDialog(
+                onDismissRequest = { showProfileDialog = false },
+                containerColor = CinemaSecondary,
+                titleContentColor = CinemaIvory,
+                title = { Text(state.t("profiles.title")) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        state.profiles.forEach { profile ->
+                            val active = profile.id == state.activeProfile.id
+                            Surface(
+                                color = if (active) CinemaGold.copy(alpha = 0.18f) else CinemaGlass,
+                                border = BorderStroke(1.dp, if (active) CinemaGoldLight else CinemaBorder),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        vm.switchProfile(profile)
+                                        showProfileDialog = false
+                                    }
+                                    .testTag("dialog_profile_${profile.id}"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        ProfileAvatarBadge(profile = profile, size = 36.dp, selected = active)
+                                        Column {
+                                            Text(profile.name, style = MaterialTheme.typography.titleSmall, color = CinemaIvory, fontWeight = FontWeight.Bold)
+                                            if (profile.isKids) {
+                                                Text(state.t("profiles.kidsBadge"), style = MaterialTheme.typography.labelSmall, color = CinemaGoldLight)
+                                            }
+                                        }
+                                    }
+                                    if (active) {
+                                        Icon(Icons.Filled.Check, contentDescription = null, tint = CinemaGoldLight)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showProfileDialog = false
+                            currentRoute = "settings"
+                        }
+                    ) {
+                        Text(state.t("nav.settings"), color = CinemaGoldLight)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showProfileDialog = false }) {
+                        Text(state.t("common.close"), color = CinemaSilver)
+                    }
+                },
+            )
+        }
+
         // Detail Sheets
         detailFilm?.let { film ->
             FilmDetailSheet(
                 film = film,
                 state = state,
                 onPlay = { vm.playFilm(it) },
+                onToggleFavorite = { vm.toggleFavorite(it) },
                 onDismiss = { detailFilm = null },
             )
         }
@@ -530,7 +780,9 @@ private fun RokhouAppRoot(vm: RokhouViewModel) {
             SeriesDetailSheet(
                 series = s,
                 state = state,
+                onRequestEpisodes = { vm.loadSeriesEpisodesIfNeeded(it) },
                 onPlayEpisode = { ser, seasonNum, ep -> vm.playEpisode(ser, seasonNum, ep) },
+                onToggleFavorite = { vm.toggleFavorite(it) },
                 onDismiss = { detailSeries = null },
             )
         }
@@ -539,8 +791,13 @@ private fun RokhouAppRoot(vm: RokhouViewModel) {
         state.activePlayback?.let { req ->
             PlayerOverlay(
                 request = req,
+                settings = state.settings,
                 t = { state.t(it) },
                 onProgressSave = { vm.saveProgress(req, it) },
+                onZapChannel = { vm.zapChannel(it) },
+                onUpdateAudioSubtitle = { audio, sub ->
+                    vm.updateSettings { it.copy(audioLanguage = audio, subtitleLanguage = sub) }
+                },
                 onClose = { vm.closePlayer() },
             )
         }
@@ -553,7 +810,7 @@ private fun LanguageQuickSwitch(
     onSelect: (AppLanguage) -> Unit,
 ) {
     Surface(
-        color = CinemaBg.copy(alpha = 0.72f),
+        color = CinemaGlassStrong,
         border = BorderStroke(1.dp, CinemaBorder),
         shape = RoundedCornerShape(999.dp),
     ) {
@@ -569,7 +826,7 @@ private fun LanguageQuickSwitch(
                         .clip(RoundedCornerShape(999.dp))
                         .background(if (active) CinemaGold else Color.Transparent)
                         .clickable { onSelect(lang) }
-                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                         .testTag("quick_lang_${lang.code}"),
                     contentAlignment = Alignment.Center,
                 ) {

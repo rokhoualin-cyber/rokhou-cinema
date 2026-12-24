@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.rokhou.cinema.model.AppSettings
 import com.rokhou.cinema.model.Subscription
+import com.rokhou.cinema.model.UserProfile
 import com.rokhou.cinema.model.WatchProgress
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -19,11 +20,21 @@ private val Context.rokhouDataStore: DataStore<Preferences> by preferencesDataSt
 class RokhouStore(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
+    companion object {
+        val defaultProfiles: List<UserProfile> = listOf(
+            UserProfile(id = "default", name = "Main", avatarHue = 40f, isKids = false),
+            UserProfile(id = "kids", name = "Kids", avatarHue = 195f, isKids = true),
+        )
+    }
+
     private object Keys {
         val SETTINGS = stringPreferencesKey("settings_json")
         val SUBSCRIPTIONS = stringPreferencesKey("subscriptions_json")
         val FAVORITES = stringPreferencesKey("favorites_json")
         val HISTORY = stringPreferencesKey("history_json")
+        val PROFILES = stringPreferencesKey("profiles_json")
+        val RECENT_CHANNELS = stringPreferencesKey("recent_channels_json")
+        val RECENT_SEARCHES = stringPreferencesKey("recent_searches_json")
     }
 
     val settingsFlow: Flow<AppSettings> = context.rokhouDataStore.data.map { prefs ->
@@ -50,6 +61,26 @@ class RokhouStore(private val context: Context) {
         else runCatching { json.decodeFromString<List<WatchProgress>>(raw) }.getOrDefault(emptyList())
     }
 
+    val profilesFlow: Flow<List<UserProfile>> = context.rokhouDataStore.data.map { prefs ->
+        val raw = prefs[Keys.PROFILES]
+        if (raw.isNullOrBlank()) defaultProfiles
+        else runCatching { json.decodeFromString<List<UserProfile>>(raw) }
+            .getOrDefault(defaultProfiles)
+            .ifEmpty { defaultProfiles }
+    }
+
+    val recentChannelsFlow: Flow<List<String>> = context.rokhouDataStore.data.map { prefs ->
+        val raw = prefs[Keys.RECENT_CHANNELS]
+        if (raw.isNullOrBlank()) emptyList()
+        else runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+    }
+
+    val recentSearchesFlow: Flow<List<String>> = context.rokhouDataStore.data.map { prefs ->
+        val raw = prefs[Keys.RECENT_SEARCHES]
+        if (raw.isNullOrBlank()) emptyList()
+        else runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+    }
+
     suspend fun saveSettings(settings: AppSettings) {
         context.rokhouDataStore.edit { it[Keys.SETTINGS] = json.encodeToString(settings) }
     }
@@ -64,5 +95,17 @@ class RokhouStore(private val context: Context) {
 
     suspend fun saveHistory(list: List<WatchProgress>) {
         context.rokhouDataStore.edit { it[Keys.HISTORY] = json.encodeToString(list) }
+    }
+
+    suspend fun saveProfiles(list: List<UserProfile>) {
+        context.rokhouDataStore.edit { it[Keys.PROFILES] = json.encodeToString(list) }
+    }
+
+    suspend fun saveRecentChannels(ids: List<String>) {
+        context.rokhouDataStore.edit { it[Keys.RECENT_CHANNELS] = json.encodeToString(ids.take(20)) }
+    }
+
+    suspend fun saveRecentSearches(queries: List<String>) {
+        context.rokhouDataStore.edit { it[Keys.RECENT_SEARCHES] = json.encodeToString(queries.take(10)) }
     }
 }

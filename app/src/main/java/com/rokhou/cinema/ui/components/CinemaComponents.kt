@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -12,9 +13,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -36,6 +39,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,14 +51,20 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -71,22 +81,126 @@ import com.rokhou.cinema.model.AppLanguage
 import com.rokhou.cinema.model.Channel
 import com.rokhou.cinema.model.Film
 import com.rokhou.cinema.model.SeriesItem
+import com.rokhou.cinema.model.UserProfile
 import com.rokhou.cinema.ui.theme.CinemaBg
 import com.rokhou.cinema.ui.theme.CinemaBorder
 import com.rokhou.cinema.ui.theme.CinemaCrimson
+import com.rokhou.cinema.ui.theme.CinemaGlass
 import com.rokhou.cinema.ui.theme.CinemaGold
+import com.rokhou.cinema.ui.theme.CinemaGoldLight
 import com.rokhou.cinema.ui.theme.CinemaIvory
 import com.rokhou.cinema.ui.theme.CinemaLiveRed
 import com.rokhou.cinema.ui.theme.CinemaMuted
 import com.rokhou.cinema.ui.theme.CinemaOnGold
 import com.rokhou.cinema.ui.theme.CinemaSecondary
+import com.rokhou.cinema.ui.theme.CinemaSilver
+import com.rokhou.cinema.ui.theme.CinemaSpecular
 import com.rokhou.cinema.ui.theme.CinemaSubtext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * Visible Android TV D-pad / keyboard focus ring with refined 3D elevation lift,
+ * champagne-gold border sheen, and smooth scale transition.
+ */
+fun Modifier.cinemaFocusHighlight(shape: Shape = RoundedCornerShape(14.dp)): Modifier = composed {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.035f else 1f,
+        animationSpec = tween(160),
+        label = "tv_focus_scale",
+    )
+    this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .then(
+            if (focused) Modifier.shadow(14.dp, shape, ambientColor = CinemaGold, spotColor = CinemaGold)
+            else Modifier
+        )
+        .border(
+            width = if (focused) 2.dp else 0.dp,
+            brush = Brush.linearGradient(
+                if (focused) listOf(CinemaGoldLight, CinemaGold, CinemaSilver.copy(alpha = 0.7f))
+                else listOf(Color.Transparent, Color.Transparent)
+            ),
+            shape = shape,
+        )
+        .onFocusChanged { focused = it.isFocused || it.hasFocus }
+        .focusable()
+}
 
 fun hueBrush(hue: Float): Brush {
     val safeHue = ((hue % 360f) + 360f) % 360f
-    val c1 = Color.hsl(safeHue, 0.46f, 0.22f)
-    val c2 = Color.hsl((safeHue + 28f) % 360f, 0.36f, 0.10f)
+    val c1 = Color.hsl(safeHue, 0.50f, 0.24f)
+    val c2 = Color.hsl((safeHue + 32f) % 360f, 0.40f, 0.10f)
     return Brush.linearGradient(colors = listOf(c1, c2, CinemaBg))
+}
+
+/**
+ * Luxury translucent obsidian glass container with top specular champagne-gold hairline.
+ */
+@Composable
+fun GlassPanel(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(16.dp),
+    borderColor: Color = CinemaBorder.copy(alpha = 0.85f),
+    highlightTop: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Surface(
+        modifier = modifier,
+        color = CinemaGlass,
+        border = BorderStroke(1.dp, borderColor),
+        shape = shape,
+        shadowElevation = 6.dp,
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (highlightTop) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .align(Alignment.TopCenter)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color.Transparent, CinemaGold.copy(alpha = 0.45f), CinemaSilver.copy(alpha = 0.35f), Color.Transparent)
+                            )
+                        )
+                )
+            }
+            Column(content = content)
+        }
+    }
+}
+
+@Composable
+fun ProfileAvatarBadge(
+    profile: UserProfile,
+    size: Dp = 32.dp,
+    selected: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(hueBrush(profile.avatarHue))
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) CinemaGoldLight else CinemaGold.copy(alpha = 0.45f),
+                shape = CircleShape,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = profile.initials,
+            style = MaterialTheme.typography.labelSmall,
+            color = CinemaIvory,
+            fontWeight = FontWeight.ExtraBold,
+        )
+    }
 }
 
 @Composable
@@ -105,14 +219,17 @@ fun CinemaHairlineHeader(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .width(3.dp)
-                        .height(20.dp)
-                        .background(CinemaGold, RoundedCornerShape(2.dp))
+                        .width(3.5.dp)
+                        .height(24.dp)
+                        .background(
+                            Brush.verticalGradient(listOf(CinemaGoldLight, CinemaGold, CinemaSilver.copy(alpha = 0.4f))),
+                            RoundedCornerShape(2.dp),
+                        )
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(11.dp))
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.headlineLarge,
                     color = CinemaIvory,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -123,15 +240,15 @@ fun CinemaHairlineHeader(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = CinemaSubtext,
-                    modifier = Modifier.padding(start = 13.dp),
+                    color = CinemaSilver.copy(alpha = 0.85f),
+                    modifier = Modifier.padding(start = 15.dp),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
         if (trailing != null) {
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(10.dp))
             trailing()
         }
     }
@@ -152,23 +269,30 @@ fun SectionHeader(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
-                    .width(2.dp)
-                    .height(14.dp)
-                    .background(CinemaGold, RoundedCornerShape(1.dp))
+                    .width(2.5.dp)
+                    .height(16.dp)
+                    .background(
+                        Brush.verticalGradient(listOf(CinemaGoldLight, CinemaGold)),
+                        RoundedCornerShape(2.dp),
+                    )
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(9.dp))
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleLarge,
                 color = CinemaIvory,
+                fontWeight = FontWeight.Bold,
             )
         }
         if (actionLabel != null && onAction != null) {
-            TextButton(onClick = onAction) {
+            TextButton(
+                onClick = onAction,
+                modifier = Modifier.cinemaFocusHighlight(RoundedCornerShape(8.dp)),
+            ) {
                 Text(
                     text = actionLabel,
                     style = MaterialTheme.typography.labelLarge,
-                    color = CinemaGold,
+                    color = CinemaGoldLight,
                 )
             }
         }
@@ -221,15 +345,15 @@ fun QualityBadge(quality: String, modifier: Modifier = Modifier) {
     val is4k = quality.equals("4K", ignoreCase = true)
     Surface(
         modifier = modifier,
-        color = if (is4k) CinemaGold.copy(alpha = 0.18f) else CinemaMuted,
-        border = BorderStroke(1.dp, if (is4k) CinemaGold.copy(alpha = 0.65f) else CinemaBorder),
-        shape = RoundedCornerShape(4.dp),
+        color = if (is4k) CinemaGold.copy(alpha = 0.20f) else CinemaMuted.copy(alpha = 0.85f),
+        border = BorderStroke(1.dp, if (is4k) CinemaGoldLight.copy(alpha = 0.7f) else CinemaSilver.copy(alpha = 0.25f)),
+        shape = RoundedCornerShape(5.dp),
     ) {
         Text(
             text = quality.uppercase(),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
-            color = if (is4k) CinemaGold else CinemaIvory,
+            color = if (is4k) CinemaGoldLight else CinemaSilver,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
@@ -241,10 +365,13 @@ fun FilmPosterCard(
     lang: AppLanguage,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    progressPercent: Float? = null,
 ) {
+    val shape = RoundedCornerShape(14.dp)
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(shape)
+            .cinemaFocusHighlight(shape)
             .clickable(onClick = onClick)
             .testTag("film_card_${film.id}"),
     ) {
@@ -252,17 +379,18 @@ fun FilmPosterCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(shape)
                 .background(hueBrush(film.hue))
-                .border(1.dp, CinemaBorder, RoundedCornerShape(10.dp)),
+                .border(1.dp, CinemaSpecular.copy(alpha = 0.28f), shape),
         ) {
-            AsyncImage(
-                model = film.poster,
-                contentDescription = film.title.get(lang),
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-            // Gold top hairline signature
+            if (film.poster.isNotBlank()) {
+                AsyncImage(
+                    model = film.poster,
+                    contentDescription = film.title.get(lang),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -270,40 +398,38 @@ fun FilmPosterCard(
                     .align(Alignment.TopCenter)
                     .background(
                         Brush.horizontalGradient(
-                            listOf(Color.Transparent, CinemaGold.copy(alpha = 0.6f), Color.Transparent)
+                            listOf(Color.Transparent, CinemaGoldLight.copy(alpha = 0.75f), CinemaSilver.copy(alpha = 0.45f), Color.Transparent)
                         )
                     )
             )
-            // Bottom dark veil
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(86.dp)
+                    .height(104.dp)
                     .align(Alignment.BottomCenter)
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color.Transparent, CinemaBg.copy(alpha = 0.92f))
+                            listOf(Color.Transparent, CinemaBg.copy(alpha = 0.72f), CinemaBg.copy(alpha = 0.96f))
                         )
                     )
             )
-            // Rating chip
             Surface(
-                color = CinemaBg.copy(alpha = 0.82f),
-                border = BorderStroke(1.dp, CinemaGold.copy(alpha = 0.45f)),
-                shape = RoundedCornerShape(6.dp),
+                color = CinemaBg.copy(alpha = 0.80f),
+                border = BorderStroke(1.dp, CinemaGold.copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(7.dp),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(6.dp),
+                    .padding(7.dp),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.5.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Star,
                         contentDescription = null,
-                        tint = CinemaGold,
+                        tint = CinemaGoldLight,
                         modifier = Modifier.size(11.dp),
                     )
                     Text(
@@ -317,20 +443,40 @@ fun FilmPosterCard(
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(8.dp),
+                    .fillMaxWidth()
+                    .padding(9.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
                     text = film.title.get(lang),
                     style = MaterialTheme.typography.titleSmall,
                     color = CinemaIvory,
-                    maxLines = 1,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = "${film.year} • ${film.duration}m",
                     style = MaterialTheme.typography.labelSmall,
-                    color = CinemaSubtext,
+                    color = CinemaSilver.copy(alpha = 0.85f),
                 )
+                if (progressPercent != null && progressPercent > 0f) {
+                    Spacer(Modifier.height(3.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(CinemaIvory.copy(alpha = 0.22f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progressPercent.coerceIn(0.05f, 1f))
+                                .height(2.5.dp)
+                                .background(Brush.horizontalGradient(listOf(CinemaGold, CinemaGoldLight)))
+                        )
+                    }
+                }
             }
         }
     }
@@ -343,9 +489,11 @@ fun SeriesPosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val shape = RoundedCornerShape(14.dp)
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(shape)
+            .cinemaFocusHighlight(shape)
             .clickable(onClick = onClick)
             .testTag("series_card_${series.id}"),
     ) {
@@ -353,16 +501,18 @@ fun SeriesPosterCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(shape)
                 .background(hueBrush(series.hue))
-                .border(1.dp, CinemaBorder, RoundedCornerShape(10.dp)),
+                .border(1.dp, CinemaSilver.copy(alpha = 0.22f), shape),
         ) {
-            AsyncImage(
-                model = series.poster,
-                contentDescription = series.title.get(lang),
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+            if (series.poster.isNotBlank()) {
+                AsyncImage(
+                    model = series.poster,
+                    contentDescription = series.title.get(lang),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -370,38 +520,38 @@ fun SeriesPosterCard(
                     .align(Alignment.TopCenter)
                     .background(
                         Brush.horizontalGradient(
-                            listOf(Color.Transparent, CinemaGold.copy(alpha = 0.6f), Color.Transparent)
+                            listOf(Color.Transparent, CinemaSilver.copy(alpha = 0.65f), CinemaGold.copy(alpha = 0.55f), Color.Transparent)
                         )
                     )
             )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(86.dp)
+                    .height(104.dp)
                     .align(Alignment.BottomCenter)
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color.Transparent, CinemaBg.copy(alpha = 0.92f))
+                            listOf(Color.Transparent, CinemaBg.copy(alpha = 0.72f), CinemaBg.copy(alpha = 0.96f))
                         )
                     )
             )
             Surface(
-                color = CinemaBg.copy(alpha = 0.82f),
-                border = BorderStroke(1.dp, CinemaGold.copy(alpha = 0.45f)),
-                shape = RoundedCornerShape(6.dp),
+                color = CinemaBg.copy(alpha = 0.80f),
+                border = BorderStroke(1.dp, CinemaSilver.copy(alpha = 0.45f)),
+                shape = RoundedCornerShape(7.dp),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(6.dp),
+                    .padding(7.dp),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.5.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Star,
                         contentDescription = null,
-                        tint = CinemaGold,
+                        tint = CinemaGoldLight,
                         modifier = Modifier.size(11.dp),
                     )
                     Text(
@@ -415,19 +565,26 @@ fun SeriesPosterCard(
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(8.dp),
+                    .padding(9.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
                     text = series.title.get(lang),
                     style = MaterialTheme.typography.titleSmall,
                     color = CinemaIvory,
-                    maxLines = 1,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val metaText = if (series.seasons.isNotEmpty()) {
+                    "${series.year} • ${series.seasons.size}S • ${series.totalEpisodes}E"
+                } else {
+                    "${series.year}"
+                }
                 Text(
-                    text = "${series.year} • ${series.seasons.size}S • ${series.totalEpisodes}E",
+                    text = metaText,
                     style = MaterialTheme.typography.labelSmall,
-                    color = CinemaSubtext,
+                    color = CinemaSilver.copy(alpha = 0.85f),
                 )
             }
         }
@@ -442,19 +599,22 @@ fun ChannelRowCard(
     onPlay: () -> Unit,
     onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier,
+    nowLabelPrefix: String? = null,
 ) {
     val country = remember(channel.countryCode) {
         CatalogData.countries.find { it.code == channel.countryCode }
     }
+    val shape = RoundedCornerShape(14.dp)
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(shape)
+            .cinemaFocusHighlight(shape)
             .clickable(onClick = onPlay)
             .testTag("channel_card_${channel.id}"),
-        color = CinemaSecondary,
-        border = BorderStroke(1.dp, CinemaBorder),
-        shape = RoundedCornerShape(12.dp),
+        color = CinemaGlass,
+        border = BorderStroke(1.dp, CinemaBorder.copy(alpha = 0.9f)),
+        shape = shape,
     ) {
         Row(
             modifier = Modifier
@@ -464,30 +624,37 @@ fun ChannelRowCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .size(50.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(hueBrush(channel.hue))
-                    .border(1.dp, CinemaGold.copy(alpha = 0.25f), RoundedCornerShape(10.dp)),
+                    .border(1.dp, CinemaGold.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                if (isLocked) {
-                    Icon(
+                when {
+                    isLocked -> Icon(
                         imageVector = Icons.Filled.Lock,
                         contentDescription = null,
-                        tint = CinemaGold,
+                        tint = CinemaGoldLight,
                         modifier = Modifier.size(20.dp),
                     )
-                } else {
-                    Text(
+                    !channel.logoUrl.isNullOrBlank() -> AsyncImage(
+                        model = channel.logoUrl,
+                        contentDescription = channel.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(5.dp),
+                    )
+                    else -> Text(
                         text = CatalogData.channelInitials(channel.name),
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         color = CinemaIvory,
                     )
                 }
             }
             Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -496,13 +663,13 @@ fun ChannelRowCard(
                         text = channel.name,
                         style = MaterialTheme.typography.titleMedium,
                         color = CinemaIvory,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     QualityBadge(channel.quality)
                 }
-                Spacer(Modifier.height(4.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -510,9 +677,18 @@ fun ChannelRowCard(
                     Text(
                         text = "${country?.flag.orEmpty()} ${channel.countryCode} • #${channel.number}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = CinemaSubtext,
+                        color = CinemaSilver.copy(alpha = 0.85f),
                     )
                     LiveEqualizer(color = CinemaLiveRed, height = 10.dp)
+                }
+                if (!channel.nowPlaying.isNullOrBlank()) {
+                    Text(
+                        text = "${nowLabelPrefix.orEmpty()} ${channel.nowPlaying}".trim(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CinemaGoldLight,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
             IconButton(
@@ -522,22 +698,22 @@ fun ChannelRowCard(
                 Icon(
                     imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                     contentDescription = "Favorite",
-                    tint = if (isFavorite) CinemaGold else CinemaSubtext,
+                    tint = if (isFavorite) CinemaGoldLight else CinemaSubtext,
                     modifier = Modifier.size(22.dp),
                 )
             }
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
-                    .background(CinemaMuted)
-                    .border(1.dp, CinemaGold.copy(alpha = 0.5f), CircleShape),
+                    .background(Brush.linearGradient(listOf(CinemaGold.copy(alpha = 0.25f), CinemaMuted)))
+                    .border(1.dp, CinemaGold.copy(alpha = 0.65f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Filled.PlayArrow,
                     contentDescription = null,
-                    tint = CinemaGold,
+                    tint = CinemaGoldLight,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -565,11 +741,20 @@ fun PinUnlockDialog(
         titleContentColor = CinemaIvory,
         textContentColor = CinemaSubtext,
         icon = {
-            Icon(
-                imageVector = Icons.Filled.Lock,
-                contentDescription = null,
-                tint = CinemaGold,
-            )
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(CinemaGold.copy(alpha = 0.16f))
+                    .border(1.dp, CinemaGold.copy(alpha = 0.5f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = CinemaGoldLight,
+                )
+            }
         },
         title = { Text(title, style = MaterialTheme.typography.titleLarge) },
         text = {
@@ -604,7 +789,7 @@ fun PinUnlockDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = CinemaGold, contentColor = CinemaOnGold),
                 modifier = Modifier.testTag("pin_unlock_button"),
             ) {
-                Text(unlockLabel)
+                Text(unlockLabel, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
@@ -618,44 +803,55 @@ fun PinUnlockDialog(
     )
 }
 
+/**
+ * Generates QR bitmap asynchronously off the main thread to avoid UI jank.
+ */
 @Composable
 fun QrCodeImage(
     content: String,
     size: Dp = 200.dp,
     modifier: Modifier = Modifier,
 ) {
-    val bitmap = remember(content) {
-        runCatching {
-            val matrix = MultiFormatWriter().encode(content, BarcodeFormat.QR_CODE, 512, 512)
-            val width = matrix.width
-            val height = matrix.height
-            val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            for (x in 0 until width) {
-                for (y in 0 until height) {
-                    bmp.setPixel(
-                        x,
-                        y,
-                        if (matrix.get(x, y)) android.graphics.Color.BLACK else android.graphics.Color.WHITE,
-                    )
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = content) {
+        value = withContext(Dispatchers.Default) {
+            runCatching {
+                val matrix = MultiFormatWriter().encode(content, BarcodeFormat.QR_CODE, 512, 512)
+                val width = matrix.width
+                val height = matrix.height
+                val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                for (x in 0 until width) {
+                    for (y in 0 until height) {
+                        bmp.setPixel(
+                            x,
+                            y,
+                            if (matrix.get(x, y)) android.graphics.Color.BLACK else android.graphics.Color.WHITE,
+                        )
+                    }
                 }
-            }
-            bmp
-        }.getOrNull()
+                bmp
+            }.getOrNull()
+        }
     }
-    if (bitmap != null) {
-        Box(
-            modifier = modifier
-                .size(size)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color.White)
-                .padding(8.dp),
-            contentAlignment = Alignment.Center,
-        ) {
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .shadow(12.dp, RoundedCornerShape(16.dp), ambientColor = CinemaGold, spotColor = CinemaGold)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White)
+            .border(2.dp, CinemaGold.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+            .padding(10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val ready = bitmap
+        if (ready != null) {
             Image(
-                bitmap = bitmap.asImageBitmap(),
+                bitmap = ready.asImageBitmap(),
                 contentDescription = "QR Code",
                 modifier = Modifier.fillMaxSize(),
             )
+        } else {
+            CircularProgressIndicator(color = CinemaGold, modifier = Modifier.size(28.dp))
         }
     }
 }
