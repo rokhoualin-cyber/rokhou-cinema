@@ -95,7 +95,6 @@ fun SportScreen(
         item {
             CinemaHairlineHeader(
                 title = state.t("nav.sport"),
-                subtitle = state.t("sport.subtitle"),
                 trailing = {
                     Surface(
                         color = CinemaEmerald.copy(alpha = 0.22f),

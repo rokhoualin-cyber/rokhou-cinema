@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -79,6 +81,7 @@ import com.rokhou.cinema.ui.theme.CinemaSecondary
 import com.rokhou.cinema.ui.theme.CinemaSilver
 import com.rokhou.cinema.ui.theme.CinemaSuccess
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SubscriptionsScreen(
     state: RokhouUiState,
@@ -94,8 +97,10 @@ fun SubscriptionsScreen(
         expiresAt: String,
     ) -> Unit,
     onSync: (Subscription) -> Unit,
+    onTestConnection: (Subscription) -> Unit = {},
     onActivate: (String) -> Unit,
     onDelete: (String) -> Unit,
+    onRestoreDefault: () -> Unit = {},
     onRegeneratePairCode: () -> Unit,
     onOpenPairScreen: () -> Unit,
     contentPadding: PaddingValues = PaddingValues(0.dp),
@@ -120,7 +125,6 @@ fun SubscriptionsScreen(
         item {
             CinemaHairlineHeader(
                 title = state.t("nav.subs"),
-                subtitle = state.t("subs.subtitle"),
             )
         }
 
@@ -161,6 +165,24 @@ fun SubscriptionsScreen(
             }
         }
 
+        if (state.subscriptions.none { it.isBuiltIn }) {
+            item {
+                OutlinedButton(
+                    onClick = onRestoreDefault,
+                    border = BorderStroke(1.dp, CinemaGold.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .cinemaFocusHighlight(RoundedCornerShape(10.dp))
+                        .testTag("restore_default_sub_btn"),
+                ) {
+                    Icon(Icons.Filled.Sync, contentDescription = null, tint = CinemaGoldLight, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(state.t("subs.restoreDefault"), color = CinemaGoldLight)
+                }
+            }
+        }
+
         if (state.subscriptions.isEmpty()) {
             item {
                 GlassPanel(
@@ -183,6 +205,7 @@ fun SubscriptionsScreen(
         } else {
             items(state.subscriptions, key = { it.id }) { sub ->
                 val isSyncing = state.syncingSubscriptionId == sub.id
+                val isTesting = state.testingSubscriptionId == sub.id
                 GlassPanel(
                     shape = RoundedCornerShape(16.dp),
                     borderColor = if (sub.isActive) CinemaGold.copy(alpha = 0.7f) else CinemaBorder,
@@ -219,20 +242,39 @@ fun SubscriptionsScreen(
                                     Icon(icon, contentDescription = null, tint = CinemaGoldLight, modifier = Modifier.size(20.dp))
                                 }
                                 Column {
-                                    Text(sub.name, style = MaterialTheme.typography.titleMedium, color = CinemaIvory, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(sub.name, style = MaterialTheme.typography.titleMedium, color = CinemaIvory, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (sub.isBuiltIn) {
+                                            Surface(
+                                                color = CinemaGold.copy(alpha = 0.16f),
+                                                border = BorderStroke(1.dp, CinemaGold.copy(alpha = 0.45f)),
+                                                shape = RoundedCornerShape(6.dp),
+                                            ) {
+                                                Text(
+                                                    text = state.t("subs.builtInBadge"),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = CinemaGoldLight,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                )
+                                            }
+                                        }
+                                    }
                                     Text(sub.type.label, style = MaterialTheme.typography.labelSmall, color = CinemaSilver)
                                 }
                             }
                             Surface(
                                 color = when {
-                                    sub.status == SubscriptionStatus.ERROR -> CinemaCrimson.copy(alpha = 0.22f)
+                                    sub.status == SubscriptionStatus.ERROR || sub.status == SubscriptionStatus.EXPIRED -> CinemaCrimson.copy(alpha = 0.22f)
                                     sub.isActive -> CinemaSuccess.copy(alpha = 0.22f)
                                     else -> CinemaGlass
                                 },
                                 border = BorderStroke(
                                     1.dp,
                                     when {
-                                        sub.status == SubscriptionStatus.ERROR -> CinemaCrimson.copy(alpha = 0.65f)
+                                        sub.status == SubscriptionStatus.ERROR || sub.status == SubscriptionStatus.EXPIRED -> CinemaCrimson.copy(alpha = 0.65f)
                                         sub.isActive -> CinemaSuccess.copy(alpha = 0.65f)
                                         else -> CinemaBorder
                                     },
@@ -240,9 +282,13 @@ fun SubscriptionsScreen(
                                 shape = RoundedCornerShape(999.dp),
                             ) {
                                 Text(
-                                    text = if (sub.isActive) state.t("common.active") else state.t("common.inactive"),
+                                    text = when {
+                                        sub.status == SubscriptionStatus.EXPIRED -> state.t("subs.statusExpired")
+                                        sub.isActive -> state.t("common.active")
+                                        else -> state.t("common.inactive")
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (sub.status == SubscriptionStatus.ERROR) CinemaCrimson else if (sub.isActive) CinemaSuccess else CinemaSilver,
+                                    color = if (sub.status == SubscriptionStatus.ERROR || sub.status == SubscriptionStatus.EXPIRED) CinemaCrimson else if (sub.isActive) CinemaSuccess else CinemaSilver,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                                 )
@@ -251,18 +297,25 @@ fun SubscriptionsScreen(
 
                         if (sub.channelCount > 0 || sub.movieCount > 0 || sub.seriesCount > 0) {
                             Text(
-                                text = "${sub.channelCount} ${state.t("live.channelsCount")} • ${sub.movieCount} ${state.t("subs.moviesLabel")} • ${sub.seriesCount} ${state.t("subs.seriesLabel")}",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = "${sub.channelCount} • ${sub.movieCount} • ${sub.seriesCount}",
+                                style = MaterialTheme.typography.labelMedium,
                                 color = CinemaGoldLight,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
-                        if (sub.expiresAt.isNotBlank()) {
-                            Text(
-                                text = "UTC • ${sub.expiresAt}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CinemaSilver,
-                            )
+                        val metaParts = buildList {
+                            add(if (sub.expiresAt.isNotBlank()) "UTC ${sub.expiresAt}" else state.t("subs.unlimited"))
+                            if (sub.maxConnections > 0) add("${sub.activeConnections}/${sub.maxConnections}")
+                            if (sub.isTrial) add(state.t("subs.trial"))
+                            if (sub.allowedOutputFormats.isNotEmpty()) add(sub.allowedOutputFormats.joinToString("/").uppercase())
                         }
+                        Text(
+                            text = metaParts.joinToString(" • "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CinemaSilver,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         if (sub.lastError.isNotBlank()) {
                             Text(
                                 text = sub.lastError,
@@ -273,16 +326,18 @@ fun SubscriptionsScreen(
                             )
                         }
 
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (!sub.isActive) {
                                 Button(
                                     onClick = { onActivate(sub.id) },
                                     colors = ButtonDefaults.buttonColors(containerColor = CinemaGold, contentColor = CinemaOnGold),
                                     shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                     modifier = Modifier.cinemaFocusHighlight(RoundedCornerShape(10.dp)),
                                 ) {
                                     Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -290,11 +345,32 @@ fun SubscriptionsScreen(
                                     Text(state.t("common.activate"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                                 }
                             }
+                            if (sub.type == SubscriptionType.XTREAM) {
+                                OutlinedButton(
+                                    onClick = { onTestConnection(sub) },
+                                    enabled = !isTesting && !isSyncing,
+                                    border = BorderStroke(1.dp, CinemaSilver.copy(alpha = 0.5f)),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .cinemaFocusHighlight(RoundedCornerShape(10.dp))
+                                        .testTag("sub_test_btn_${sub.id}"),
+                                ) {
+                                    if (isTesting) {
+                                        CircularProgressIndicator(color = CinemaIvory, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(state.t("subs.testing"), color = CinemaIvory, style = MaterialTheme.typography.labelMedium)
+                                    } else {
+                                        Text(state.t("subs.test"), color = CinemaIvory, style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
                             OutlinedButton(
                                 onClick = { onSync(sub) },
-                                enabled = !isSyncing,
+                                enabled = !isSyncing && !isTesting,
                                 border = BorderStroke(1.dp, CinemaGold.copy(alpha = 0.55f)),
                                 shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                 modifier = Modifier.cinemaFocusHighlight(RoundedCornerShape(10.dp)),
                             ) {
                                 if (isSyncing) {
@@ -309,7 +385,6 @@ fun SubscriptionsScreen(
                                     style = MaterialTheme.typography.labelMedium,
                                 )
                             }
-                            Spacer(Modifier.weight(1f))
                             IconButton(
                                 onClick = {
                                     editingSub = sub
@@ -426,13 +501,14 @@ private fun SubscriptionFormDialog(
     onDismiss: () -> Unit,
     onSave: (String, SubscriptionType, String, String, String, String, String, String) -> Unit,
 ) {
+    val hideExistingCreds = existing?.isBuiltIn == true
     var name by remember { mutableStateOf(existing?.name.orEmpty()) }
     var type by remember { mutableStateOf(existing?.type ?: SubscriptionType.XTREAM) }
-    var server by remember { mutableStateOf(existing?.serverUrl.orEmpty()) }
-    var user by remember { mutableStateOf(existing?.username.orEmpty()) }
-    var pass by remember { mutableStateOf(existing?.password.orEmpty()) }
-    var m3u by remember { mutableStateOf(existing?.m3uUrl.orEmpty()) }
-    var mac by remember { mutableStateOf(existing?.macAddress.orEmpty()) }
+    var server by remember { mutableStateOf(if (hideExistingCreds) "" else existing?.serverUrl.orEmpty()) }
+    var user by remember { mutableStateOf(if (hideExistingCreds) "" else existing?.username.orEmpty()) }
+    var pass by remember { mutableStateOf(if (hideExistingCreds) "" else existing?.password.orEmpty()) }
+    var m3u by remember { mutableStateOf(if (hideExistingCreds) "" else existing?.m3uUrl.orEmpty()) }
+    var mac by remember { mutableStateOf(if (hideExistingCreds) "" else existing?.macAddress.orEmpty()) }
     var exp by remember { mutableStateOf(existing?.expiresAt.orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -482,6 +558,13 @@ private fun SubscriptionFormDialog(
                         OutlinedTextField(value = mac, onValueChange = { mac = it; error = null }, label = { Text(state.t("subs.mac")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
                 }
+                if (hideExistingCreds) {
+                    Text(
+                        text = state.t("subs.keepCredentialHint"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CinemaGoldLight,
+                    )
+                }
                 OutlinedTextField(value = exp, onValueChange = { exp = it }, label = { Text(state.t("subs.expires")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 if (error != null) {
                     Text(error!!, color = CinemaCrimson, style = MaterialTheme.typography.labelSmall)
@@ -491,10 +574,17 @@ private fun SubscriptionFormDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val ok = when (type) {
-                        SubscriptionType.XTREAM -> name.isNotBlank() && isValidHttpUrl(server) && user.isNotBlank()
-                        SubscriptionType.M3U, SubscriptionType.M3U8 -> name.isNotBlank() && isValidHttpUrl(m3u)
-                        SubscriptionType.STALKER -> name.isNotBlank() && isValidHttpUrl(server) && mac.isNotBlank()
+                    val ok = when {
+                        hideExistingCreds && type == SubscriptionType.XTREAM ->
+                            name.isNotBlank() && (server.isBlank() || isValidHttpUrl(server))
+                        hideExistingCreds && (type == SubscriptionType.M3U || type == SubscriptionType.M3U8) ->
+                            name.isNotBlank() && (m3u.isBlank() || isValidHttpUrl(m3u))
+                        hideExistingCreds && type == SubscriptionType.STALKER ->
+                            name.isNotBlank() && (server.isBlank() || isValidHttpUrl(server))
+                        type == SubscriptionType.XTREAM -> name.isNotBlank() && isValidHttpUrl(server) && user.isNotBlank()
+                        type == SubscriptionType.M3U || type == SubscriptionType.M3U8 -> name.isNotBlank() && isValidHttpUrl(m3u)
+                        type == SubscriptionType.STALKER -> name.isNotBlank() && isValidHttpUrl(server) && mac.isNotBlank()
+                        else -> false
                     }
                     if (!ok) {
                         error = state.t("subs.validationError")

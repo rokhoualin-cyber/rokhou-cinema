@@ -128,7 +128,6 @@ fun MusicScreen(
         item {
             CinemaHairlineHeader(
                 title = state.t("nav.music"),
-                subtitle = state.t("music.subtitle"),
                 trailing = {
                     Surface(
                         color = CinemaGold.copy(alpha = 0.16f),
@@ -215,13 +214,6 @@ fun MusicScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                text = state.t("music.subtitle"),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = CinemaSilver.copy(alpha = 0.85f),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                         }
                         Spacer(Modifier.width(12.dp))
                         Box(
@@ -293,13 +285,6 @@ fun MusicScreen(
                                     color = CinemaIvory,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = mood.subtitle.get(lang),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = CinemaSilver.copy(alpha = 0.9f),
-                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }

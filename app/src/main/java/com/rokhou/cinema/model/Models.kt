@@ -64,8 +64,15 @@ data class Subscription(
     val status: SubscriptionStatus = SubscriptionStatus.ACTIVE,
     val lastSyncedAt: Long = 0L,
     val lastError: String = "",
+    val maxConnections: Int = 0,
+    val activeConnections: Int = 0,
+    val isTrial: Boolean = false,
+    val allowedOutputFormats: List<String> = emptyList(),
+    val isBuiltIn: Boolean = false,
 ) {
-    fun normalizedBaseUrl(): String = serverUrl.trim().trimEnd('/')
+    fun normalizedBaseUrl(): String =
+        if (type == SubscriptionType.XTREAM) normalizeXtreamServerUrl(serverUrl)
+        else serverUrl.trim().trimEnd('/')
 
     fun normalizedM3uUrl(): String = m3uUrl.trim()
 
@@ -96,6 +103,22 @@ fun isValidHttpUrl(raw: String): Boolean {
     return (lower.startsWith("http://") || lower.startsWith("https://")) &&
         !lower.contains(' ') &&
         trimmed.length > 10
+}
+
+/**
+ * Cleans user-pasted Xtream URLs by stripping query strings, fragments, trailing slashes,
+ * and accidentally pasted endpoint paths such as /player_api.php, /get.php, or /xmltv.php.
+ */
+fun normalizeXtreamServerUrl(raw: String): String {
+    var cleaned = raw.trim().substringBefore('#').substringBefore('?')
+    cleaned = cleaned.trimEnd('/')
+    val knownSuffixes = listOf("/player_api.php", "/panel_api.php", "/get.php", "/xmltv.php")
+    for (suffix in knownSuffixes) {
+        if (cleaned.endsWith(suffix, ignoreCase = true)) {
+            cleaned = cleaned.dropLast(suffix.length).trimEnd('/')
+        }
+    }
+    return cleaned
 }
 
 @Serializable
@@ -204,6 +227,9 @@ data class Channel(
     val groupTitle: String? = null,
     val nowPlaying: String? = null,
     val nextPlaying: String? = null,
+    val fallbackStreamUrl: String? = null,
+    val stalkerCmd: String? = null,
+    val sourceSubscriptionId: String? = null,
 )
 
 @Serializable
@@ -223,6 +249,9 @@ data class Film(
     val localBackdropRes: Int? = null,
     val streamUrl: String? = null,
     val groupTitle: String? = null,
+    val remoteVodId: String? = null,
+    val stalkerCmd: String? = null,
+    val sourceSubscriptionId: String? = null,
 )
 
 @Serializable
@@ -305,6 +334,8 @@ data class PlaybackRequest(
     val isLive: Boolean = false,
     val posterUrl: String = "",
     val streamUrl: String? = null,
+    val fallbackStreamUrl: String? = null,
     val channelList: List<Channel> = emptyList(),
     val currentChannelIndex: Int = -1,
+    val httpHeaders: Map<String, String> = emptyMap(),
 )

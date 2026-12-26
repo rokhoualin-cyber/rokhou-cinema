@@ -146,6 +146,8 @@ class RokhouRobolectricTest {
                     val resetStore = RokhouStore(app)
                     resetStore.saveSettings(AppSettings())
                     resetStore.saveSubscriptions(emptyList())
+                    resetStore.setDefaultSubVersion(0)
+                    com.rokhou.cinema.data.SecureSubscriptionStorage(app).save(emptyList())
                     resetStore.saveProfiles(RokhouStore.defaultProfiles)
                     resetStore.saveRecentChannels(emptyList())
                     resetStore.saveRecentSearches(emptyList())
@@ -153,11 +155,12 @@ class RokhouRobolectricTest {
                     val vm = RokhouViewModel(app)
                     vmStore.put("rokhou", vm)
 
-                    vm.uiState.first {
+                    val initialState = vm.uiState.first {
                         it.pairingCode.isNotEmpty() &&
                             it.settings.parentalPin == "1234" &&
-                            it.subscriptions.isEmpty()
+                            it.subscriptions.isNotEmpty()
                     }
+                    assertTrue(initialState.subscriptions.any { it.isBuiltIn && it.isActive })
 
                     assertFalse(vm.unlockParental("9999"))
                     assertTrue(vm.unlockParental("1234"))
@@ -211,7 +214,7 @@ class RokhouRobolectricTest {
                     vm.closePlayer()
                     assertNull(vm.uiState.first { it.activePlayback == null }.activePlayback)
 
-                    // Test duplicate subscription merging
+                    val beforeCustomCount = vm.uiState.value.subscriptions.size
                     vm.upsertSubscription(
                         id = null,
                         name = "Main IPTV",
@@ -225,7 +228,7 @@ class RokhouRobolectricTest {
                         activateImmediately = true,
                         autoSync = false,
                     )
-                    vm.uiState.first { it.subscriptions.size == 1 }
+                    vm.uiState.first { it.subscriptions.size == beforeCustomCount + 1 }
                     vm.upsertSubscription(
                         id = null,
                         name = "Main IPTV Duplicate",
@@ -240,7 +243,84 @@ class RokhouRobolectricTest {
                         autoSync = false,
                     )
                     val mergedState = vm.uiState.first { it.subscriptions.any { s -> s.name == "Main IPTV Duplicate" } }
-                    assertEquals(1, mergedState.subscriptions.size)
+                    assertEquals(beforeCustomCount + 1, mergedState.subscriptions.size)
+                }
+            }
+        } finally {
+            vmStore.clear()
+            shadowOf(Looper.getMainLooper()).idle()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `active imported playlist never mixes sample catalog items into empty categories`() {
+        val activeSub = Subscription("sub_live_only", "Live Only", SubscriptionType.XTREAM, "http://ex.com", "u", "p", isActive = true)
+        val imported = ImportedPlaylist(
+            subscriptionId = "sub_live_only",
+            channels = listOf(Channel("c1", "Real TV", "FR", listOf("entertainment"), "HD", 1, 100f, streamUrl = "http://ex.com/live/u/p/1.m3u8")),
+            movies = emptyList(),
+            series = emptyList(),
+        )
+        val state = com.rokhou.cinema.ui.RokhouUiState(
+            subscriptions = listOf(activeSub),
+            importedPlaylist = imported,
+        )
+        assertTrue(state.isUsingImportedCatalog)
+        assertEquals(1, state.displayChannels.size)
+        assertTrue("Active playlist with 0 movies must not fall back to CatalogData.films", state.displayFilms.isEmpty())
+        assertTrue("Active playlist with 0 series must not fall back to CatalogData.series", state.displaySeries.isEmpty())
+    }
+
+    @Test
+    fun `subscription json deserializes legacy records missing v1_2_0 fields`() {
+        val legacyJson = """{"id":"leg1","name":"Old Sub","type":"XTREAM","serverUrl":"http://old.example.com","username":"u","password":"p","isActive":true}"""
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val parsed = json.decodeFromString(Subscription.serializer(), legacyJson)
+        assertEquals("leg1", parsed.id)
+        assertEquals(0, parsed.maxConnections)
+        assertEquals(0, parsed.activeConnections)
+        assertFalse(parsed.isTrial)
+        assertTrue(parsed.allowedOutputFormats.isEmpty())
+    }
+
+    @Test
+    fun `migration from legacy xtream activates silvervpn and preserves xtream as optional`() {
+        val testDispatcher = UnconfinedTestDispatcher()
+        Dispatchers.setMain(testDispatcher)
+        val vmStore = ViewModelStore()
+        try {
+            runBlocking {
+                withTimeout(15_000L) {
+                    val app = ApplicationProvider.getApplicationContext<Application>()
+                    val store = RokhouStore(app)
+                    val legacyXtream = Subscription(
+                        id = com.rokhou.cinema.data.DefaultSubscriptionConfig.LEGACY_XTREAM_DEFAULT_ID,
+                        name = "Old Xtream",
+                        type = SubscriptionType.XTREAM,
+                        serverUrl = "http://legacy.invalid:25461",
+                        username = "old_user",
+                        password = "old_pass",
+                        isActive = true,
+                        isBuiltIn = true,
+                    )
+                    store.saveSubscriptions(listOf(legacyXtream))
+                    store.setDefaultSubVersion(1)
+
+                    val vm = RokhouViewModel(app)
+                    vmStore.put("rokhou_migration", vm)
+
+                    val migrated = vm.uiState.first { state ->
+                        state.subscriptions.any { it.id == com.rokhou.cinema.data.DefaultSubscriptionConfig.DEFAULT_SUB_ID && it.isActive }
+                    }
+                    val silver = migrated.subscriptions.first { it.id == com.rokhou.cinema.data.DefaultSubscriptionConfig.DEFAULT_SUB_ID }
+                    val old = migrated.subscriptions.first { it.id == com.rokhou.cinema.data.DefaultSubscriptionConfig.LEGACY_XTREAM_DEFAULT_ID }
+                    assertTrue(silver.isActive)
+                    assertTrue(silver.isBuiltIn)
+                    assertEquals(SubscriptionType.STALKER, silver.type)
+                    assertFalse(old.isActive)
+                    assertFalse(old.isBuiltIn)
+                    assertEquals(com.rokhou.cinema.data.DefaultSubscriptionConfig.CURRENT_DEFAULT_VERSION, store.defaultSubVersionFlow.first())
                 }
             }
         } finally {

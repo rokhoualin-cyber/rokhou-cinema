@@ -7,10 +7,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -97,6 +93,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -109,6 +111,8 @@ import com.rokhou.cinema.model.BackgroundSection
 import com.rokhou.cinema.model.Film
 import com.rokhou.cinema.model.SeriesItem
 import com.rokhou.cinema.ui.RokhouViewModel
+import com.rokhou.cinema.ui.TvGlobalShortcut
+import com.rokhou.cinema.ui.TvRemoteController
 import com.rokhou.cinema.ui.components.CinematicBackgroundHost
 import com.rokhou.cinema.ui.components.FilmDetailSheet
 import com.rokhou.cinema.ui.components.PlayerOverlay
@@ -217,17 +221,41 @@ private fun RokhouAppRoot(
     val state by vm.uiState.collectAsStateWithLifecycle()
     var showSplash by rememberSaveable { mutableStateOf(true) }
     var currentRoute by rememberSaveable { mutableStateOf("home") }
+    var routeStack by rememberSaveable { mutableStateOf(listOf<String>()) }
     var showMoreSheet by remember { mutableStateOf(false) }
     var showProfileDialog by remember { mutableStateOf(false) }
     var detailFilm by remember { mutableStateOf<Film?>(null) }
     var detailSeries by remember { mutableStateOf<SeriesItem?>(null) }
+    var hasRequestedInitialFocus by rememberSaveable { mutableStateOf(false) }
+    var pendingRailFocusRestore by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val navigateTo: (String) -> Unit = { destination ->
+        if (destination == "home") {
+            routeStack = emptyList()
+            currentRoute = "home"
+        } else if (destination != currentRoute) {
+            routeStack = if (routeStack.lastOrNull() == currentRoute) routeStack else routeStack + currentRoute
+            currentRoute = destination
+        }
+    }
+
+    val navigateBack: () -> Unit = {
+        if (routeStack.isNotEmpty()) {
+            val previous = routeStack.last()
+            routeStack = routeStack.dropLast(1)
+            currentRoute = previous
+        } else {
+            currentRoute = "home"
+        }
+        pendingRailFocusRestore = true
+    }
 
     LaunchedEffect(incomingPairCode) {
         val raw = incomingPairCode ?: return@LaunchedEffect
         vm.applyIncomingPairingCode(raw)
         showSplash = false
-        currentRoute = "pair"
+        navigateTo("pair")
         onConsumePairCode()
     }
 
@@ -237,14 +265,64 @@ private fun RokhouAppRoot(
         vm.clearSnack()
     }
 
-    if (currentRoute != "home" && state.activePlayback == null && !showSplash) {
-        BackHandler { currentRoute = "home" }
+    val hasDismissibleOverlayOrBack =
+        detailFilm != null ||
+            detailSeries != null ||
+            showProfileDialog ||
+            showMoreSheet ||
+            routeStack.isNotEmpty() ||
+            currentRoute != "home"
+
+    if (!showSplash && state.activePlayback == null && hasDismissibleOverlayOrBack) {
+        BackHandler {
+            when {
+                detailFilm != null -> detailFilm = null
+                detailSeries != null -> detailSeries = null
+                showProfileDialog -> showProfileDialog = false
+                showMoreSheet -> showMoreSheet = false
+                else -> navigateBack()
+            }
+        }
     }
 
     val activeBgSection = remember(currentRoute) { BackgroundSection.forRoute(currentRoute) }
     val manualPresetId = state.settings.selectedBackgrounds[activeBgSection.name]
+    val railFocusMap = remember {
+        AllDestinations.associate { it.route to FocusRequester() }
+    }
 
-    Box(modifier = Modifier.fillMaxSize().background(CinemaBg)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CinemaBg)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown || showSplash || state.activePlayback != null) {
+                    return@onPreviewKeyEvent false
+                }
+                if (TvRemoteController.shouldIgnoreKeyRepeat(
+                        event.nativeKeyEvent.keyCode,
+                        event.nativeKeyEvent.repeatCount,
+                    )
+                ) {
+                    return@onPreviewKeyEvent true
+                }
+                when (TvRemoteController.resolveGlobalShortcut(event.nativeKeyEvent.keyCode)) {
+                    TvGlobalShortcut.OPEN_SEARCH -> {
+                        navigateTo("search")
+                        true
+                    }
+                    TvGlobalShortcut.OPEN_LIVE -> {
+                        navigateTo("live")
+                        true
+                    }
+                    TvGlobalShortcut.OPEN_MENU -> {
+                        showMoreSheet = true
+                        true
+                    }
+                    TvGlobalShortcut.NONE -> false
+                }
+            },
+    ) {
         // Dynamic 7-theme, 35-preset cinematic background system behind ALL screens
         if (!showSplash) {
             CinematicBackgroundHost(
@@ -279,6 +357,7 @@ private fun RokhouAppRoot(
                                 contentColor = CinemaIvory,
                                 modifier = Modifier
                                     .fillMaxHeight()
+                                    .focusGroup()
                                     .verticalScroll(rememberScrollState())
                                     .windowInsetsPadding(WindowInsets.statusBars)
                                     .windowInsetsPadding(WindowInsets.navigationBars),
@@ -299,6 +378,8 @@ private fun RokhouAppRoot(
                                         )
                                         Box(
                                             modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .cinemaFocusHighlight(RoundedCornerShape(999.dp))
                                                 .clickable { showProfileDialog = true }
                                                 .testTag("rail_profile_btn"),
                                         ) {
@@ -311,18 +392,31 @@ private fun RokhouAppRoot(
                                     val selected = currentRoute == dest.route
                                     NavigationRailItem(
                                         selected = selected,
-                                        onClick = { currentRoute = dest.route },
+                                        onClick = { navigateTo(dest.route) },
                                         icon = { Icon(if (selected) dest.selectedIcon else dest.unselectedIcon, state.t(dest.labelKey)) },
                                         label = { Text(state.t(dest.labelKey), maxLines = 1) },
+                                        alwaysShowLabel = false,
                                         colors = NavigationRailItemDefaults.colors(
                                             selectedIconColor = CinemaOnGold,
                                             selectedTextColor = CinemaGoldLight,
                                             indicatorColor = CinemaGold,
-                                            unselectedIconColor = CinemaSilver.copy(alpha = 0.78f),
-                                            unselectedTextColor = CinemaSilver.copy(alpha = 0.78f),
+                                            unselectedIconColor = CinemaSilver.copy(alpha = 0.85f),
+                                            unselectedTextColor = CinemaSilver.copy(alpha = 0.85f),
                                         ),
-                                        modifier = Modifier.testTag("rail_tab_${dest.route}"),
+                                        modifier = Modifier
+                                            .then(railFocusMap[dest.route]?.let { Modifier.focusRequester(it) } ?: Modifier)
+                                            .cinemaFocusHighlight(RoundedCornerShape(14.dp))
+                                            .testTag("rail_tab_${dest.route}"),
                                     )
+                                }
+                            }
+                            LaunchedEffect(showSplash, currentRoute, pendingRailFocusRestore) {
+                                if (!showSplash && !hasRequestedInitialFocus) {
+                                    hasRequestedInitialFocus = true
+                                    runCatching { railFocusMap[currentRoute]?.requestFocus() }
+                                } else if (!showSplash && pendingRailFocusRestore) {
+                                    pendingRailFocusRestore = false
+                                    runCatching { railFocusMap[currentRoute]?.requestFocus() }
                                 }
                             }
                         }
@@ -336,7 +430,7 @@ private fun RokhouAppRoot(
                         topBar = {
                             if (currentRoute != "home") {
                                 Surface(
-                                    color = CinemaGlassStrong,
+                                    color = CinemaGlass,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .windowInsetsPadding(WindowInsets.statusBars),
@@ -352,7 +446,11 @@ private fun RokhouAppRoot(
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                modifier = Modifier.clickable { currentRoute = "home" },
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .cinemaFocusHighlight(RoundedCornerShape(10.dp))
+                                                    .clickable { navigateTo("home") }
+                                                    .padding(4.dp),
                                             ) {
                                                 Image(
                                                     painter = painterResource(R.drawable.ic_launcher_art),
@@ -375,15 +473,17 @@ private fun RokhouAppRoot(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
                                                 IconButton(
-                                                    onClick = { currentRoute = "search" },
+                                                    onClick = { navigateTo("search") },
                                                     modifier = Modifier.testTag("topbar_search_btn"),
                                                 ) {
                                                     Icon(Icons.Filled.Search, contentDescription = state.t("nav.search"), tint = CinemaIvory)
                                                 }
                                                 Box(
                                                     modifier = Modifier
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .cinemaFocusHighlight(RoundedCornerShape(999.dp))
                                                         .clickable { showProfileDialog = true }
-                                                        .padding(end = 2.dp)
+                                                        .padding(2.dp)
                                                         .testTag("topbar_profile_btn"),
                                                 ) {
                                                     ProfileAvatarBadge(profile = state.activeProfile, size = 30.dp, selected = true)
@@ -424,15 +524,16 @@ private fun RokhouAppRoot(
                                             val selected = currentRoute == dest.route
                                             NavigationBarItem(
                                                 selected = selected,
-                                                onClick = { currentRoute = dest.route },
+                                                onClick = { navigateTo(dest.route) },
                                                 icon = { Icon(if (selected) dest.selectedIcon else dest.unselectedIcon, state.t(dest.labelKey)) },
                                                 label = { Text(state.t(dest.labelKey), maxLines = 1) },
+                                                alwaysShowLabel = false,
                                                 colors = NavigationBarItemDefaults.colors(
                                                     selectedIconColor = CinemaOnGold,
                                                     selectedTextColor = CinemaGoldLight,
                                                     indicatorColor = CinemaGold,
-                                                    unselectedIconColor = CinemaSilver.copy(alpha = 0.78f),
-                                                    unselectedTextColor = CinemaSilver.copy(alpha = 0.78f),
+                                                    unselectedIconColor = CinemaSilver.copy(alpha = 0.85f),
+                                                    unselectedTextColor = CinemaSilver.copy(alpha = 0.85f),
                                                 ),
                                                 modifier = Modifier.testTag("nav_tab_${dest.route}"),
                                             )
@@ -443,12 +544,13 @@ private fun RokhouAppRoot(
                                             onClick = { showMoreSheet = true },
                                             icon = { Icon(if (moreSelected) Icons.Filled.Menu else Icons.Outlined.Menu, state.t("nav.more")) },
                                             label = { Text(state.t("nav.more"), maxLines = 1) },
+                                            alwaysShowLabel = false,
                                             colors = NavigationBarItemDefaults.colors(
                                                 selectedIconColor = CinemaOnGold,
                                                 selectedTextColor = CinemaGoldLight,
                                                 indicatorColor = CinemaGold,
-                                                unselectedIconColor = CinemaSilver.copy(alpha = 0.78f),
-                                                unselectedTextColor = CinemaSilver.copy(alpha = 0.78f),
+                                                unselectedIconColor = CinemaSilver.copy(alpha = 0.85f),
+                                                unselectedTextColor = CinemaSilver.copy(alpha = 0.85f),
                                             ),
                                             modifier = Modifier.testTag("nav_tab_more"),
                                         )
@@ -462,116 +564,112 @@ private fun RokhouAppRoot(
                             bottom = innerPadding.calculateBottomPadding(),
                         )
                         Box(modifier = Modifier.fillMaxSize()) {
-                            AnimatedContent(
-                                targetState = currentRoute,
-                                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                                label = "route_fade",
-                            ) { route ->
-                                when (route) {
-                                    "home" -> HomeScreen(
-                                        state = state,
-                                        onPlayFilm = { vm.playFilm(it) },
-                                        onOpenFilm = { detailFilm = it },
-                                        onOpenSeries = { detailSeries = it },
-                                        onPlayChannel = { vm.playChannel(it) },
-                                        onResumeProgress = { vm.resumeProgress(it) },
-                                        onNavigate = { currentRoute = it },
-                                        contentPadding = screenPadding,
-                                    )
-                                    "live" -> LiveTvScreen(
-                                        state = state,
-                                        onPlayChannel = { ch, list -> vm.playChannel(ch, list) },
-                                        onToggleFavorite = { vm.toggleFavorite(it) },
-                                        onVerifyPin = { vm.unlockParental(it) },
-                                        onLockParental = { vm.lockParental() },
-                                        contentPadding = screenPadding,
-                                    )
-                                    "films" -> FilmsScreen(
-                                        state = state,
-                                        onOpenFilm = { detailFilm = it },
-                                        contentPadding = screenPadding,
-                                    )
-                                    "series" -> SeriesScreen(
-                                        state = state,
-                                        onOpenSeries = { detailSeries = it },
-                                        contentPadding = screenPadding,
-                                    )
-                                    "sport" -> SportScreen(
-                                        state = state,
-                                        onPlayChannel = { vm.playChannel(it) },
-                                        onToggleFavorite = { vm.toggleFavorite(it) },
-                                        contentPadding = screenPadding,
-                                    )
-                                    "music" -> MusicScreen(
-                                        state = state,
-                                        onPlayChannel = { ch, list -> vm.playChannel(ch, list) },
-                                        onToggleFavorite = { vm.toggleFavorite(it) },
-                                        contentPadding = screenPadding,
-                                    )
-                                    "search" -> SearchScreen(
-                                        state = state,
-                                        onPlayChannel = { ch, list -> vm.playChannel(ch, list) },
-                                        onOpenFilm = { detailFilm = it },
-                                        onOpenSeries = { detailSeries = it },
-                                        onToggleFavorite = { vm.toggleFavorite(it) },
-                                        onRecordSearch = { vm.recordSearch(it) },
-                                        onClearRecentSearches = { vm.clearRecentSearches() },
-                                        contentPadding = screenPadding,
-                                    )
-                                    "kids" -> KidsScreen(
-                                        state = state,
-                                        onOpenFilm = { detailFilm = it },
-                                        onPlayChannel = { vm.playChannel(it) },
-                                        onToggleFavorite = { vm.toggleFavorite(it) },
-                                        contentPadding = screenPadding,
-                                    )
-                                    "subscriptions" -> SubscriptionsScreen(
-                                        state = state,
-                                        onSaveSubscription = { id, name, type, server, user, pass, m3u, mac, exp ->
-                                            vm.upsertSubscription(id, name, type, server, user, pass, m3u, mac, exp)
-                                        },
-                                        onSync = { vm.syncSubscription(it) },
-                                        onActivate = { vm.activateSubscription(it) },
-                                        onDelete = { vm.deleteSubscription(it) },
-                                        onRegeneratePairCode = { vm.regeneratePairingCode() },
-                                        onOpenPairScreen = { currentRoute = "pair" },
-                                        contentPadding = screenPadding,
-                                    )
-                                    "pair" -> PairScreen(
-                                        state = state,
-                                        onSubmitPairing = { name, type, server, user, pass, m3u, mac ->
-                                            vm.upsertSubscription(
-                                                id = null,
-                                                name = name,
-                                                type = type,
-                                                serverUrl = server,
-                                                username = user,
-                                                password = pass,
-                                                m3uUrl = m3u,
-                                                macAddress = mac,
-                                                expiresAt = "",
-                                                activateImmediately = true,
-                                            )
-                                        },
-                                        onDone = { currentRoute = "subscriptions" },
-                                        contentPadding = screenPadding,
-                                    )
-                                    "settings" -> SettingsScreen(
-                                        state = state,
-                                        onSetLanguage = { vm.setLanguage(it) },
-                                        onUpdateSettings = { vm.updateSettings(it) },
-                                        onSelectBackground = { sec, id -> vm.selectBackground(sec, id) },
-                                        onAddProfile = { n, h, k -> vm.addProfile(n, h, k) },
-                                        onSwitchProfile = { vm.switchProfile(it) },
-                                        onDeleteProfile = { vm.deleteProfile(it) },
-                                        onShowMessage = { vm.showSnack(it) },
-                                        contentPadding = screenPadding,
-                                    )
-                                    "about" -> AboutScreen(
-                                        state = state,
-                                        contentPadding = screenPadding,
-                                    )
-                                }
+                            when (currentRoute) {
+                                "home" -> HomeScreen(
+                                    state = state,
+                                    onPlayFilm = { vm.playFilm(it) },
+                                    onOpenFilm = { detailFilm = it },
+                                    onOpenSeries = { detailSeries = it },
+                                    onPlayChannel = { vm.playChannel(it) },
+                                    onResumeProgress = { vm.resumeProgress(it) },
+                                    onNavigate = { navigateTo(it) },
+                                    contentPadding = screenPadding,
+                                )
+                                "live" -> LiveTvScreen(
+                                    state = state,
+                                    onPlayChannel = { ch, list -> vm.playChannel(ch, list) },
+                                    onToggleFavorite = { vm.toggleFavorite(it) },
+                                    onVerifyPin = { vm.unlockParental(it) },
+                                    onLockParental = { vm.lockParental() },
+                                    contentPadding = screenPadding,
+                                )
+                                "films" -> FilmsScreen(
+                                    state = state,
+                                    onOpenFilm = { detailFilm = it },
+                                    contentPadding = screenPadding,
+                                )
+                                "series" -> SeriesScreen(
+                                    state = state,
+                                    onOpenSeries = { detailSeries = it },
+                                    contentPadding = screenPadding,
+                                )
+                                "sport" -> SportScreen(
+                                    state = state,
+                                    onPlayChannel = { vm.playChannel(it) },
+                                    onToggleFavorite = { vm.toggleFavorite(it) },
+                                    contentPadding = screenPadding,
+                                )
+                                "music" -> MusicScreen(
+                                    state = state,
+                                    onPlayChannel = { ch, list -> vm.playChannel(ch, list) },
+                                    onToggleFavorite = { vm.toggleFavorite(it) },
+                                    contentPadding = screenPadding,
+                                )
+                                "search" -> SearchScreen(
+                                    state = state,
+                                    onPlayChannel = { ch, list -> vm.playChannel(ch, list) },
+                                    onOpenFilm = { detailFilm = it },
+                                    onOpenSeries = { detailSeries = it },
+                                    onToggleFavorite = { vm.toggleFavorite(it) },
+                                    onRecordSearch = { vm.recordSearch(it) },
+                                    onClearRecentSearches = { vm.clearRecentSearches() },
+                                    contentPadding = screenPadding,
+                                )
+                                "kids" -> KidsScreen(
+                                    state = state,
+                                    onOpenFilm = { detailFilm = it },
+                                    onPlayChannel = { vm.playChannel(it) },
+                                    onToggleFavorite = { vm.toggleFavorite(it) },
+                                    contentPadding = screenPadding,
+                                )
+                                "subscriptions" -> SubscriptionsScreen(
+                                    state = state,
+                                    onSaveSubscription = { id, name, type, server, user, pass, m3u, mac, exp ->
+                                        vm.upsertSubscription(id, name, type, server, user, pass, m3u, mac, exp)
+                                    },
+                                    onSync = { vm.syncSubscription(it) },
+                                    onTestConnection = { vm.testConnection(it) },
+                                    onActivate = { vm.activateSubscription(it) },
+                                    onDelete = { vm.deleteSubscription(it) },
+                                    onRestoreDefault = { vm.restoreDefaultSubscription() },
+                                    onRegeneratePairCode = { vm.regeneratePairingCode() },
+                                    onOpenPairScreen = { navigateTo("pair") },
+                                    contentPadding = screenPadding,
+                                )
+                                "pair" -> PairScreen(
+                                    state = state,
+                                    onSubmitPairing = { name, type, server, user, pass, m3u, mac ->
+                                        vm.upsertSubscription(
+                                            id = null,
+                                            name = name,
+                                            type = type,
+                                            serverUrl = server,
+                                            username = user,
+                                            password = pass,
+                                            m3uUrl = m3u,
+                                            macAddress = mac,
+                                            expiresAt = "",
+                                            activateImmediately = true,
+                                        )
+                                    },
+                                    onDone = { navigateTo("subscriptions") },
+                                    contentPadding = screenPadding,
+                                )
+                                "settings" -> SettingsScreen(
+                                    state = state,
+                                    onSetLanguage = { vm.setLanguage(it) },
+                                    onUpdateSettings = { vm.updateSettings(it) },
+                                    onSelectBackground = { sec, id -> vm.selectBackground(sec, id) },
+                                    onAddProfile = { n, h, k -> vm.addProfile(n, h, k) },
+                                    onSwitchProfile = { vm.switchProfile(it) },
+                                    onDeleteProfile = { vm.deleteProfile(it) },
+                                    onShowMessage = { vm.showSnack(it) },
+                                    contentPadding = screenPadding,
+                                )
+                                "about" -> AboutScreen(
+                                    state = state,
+                                    contentPadding = screenPadding,
+                                )
                             }
 
                             // Floating glass header on Home hero
@@ -615,14 +713,17 @@ private fun RokhouAppRoot(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         IconButton(
-                                            onClick = { currentRoute = "search" },
+                                            onClick = { navigateTo("search") },
                                             modifier = Modifier.testTag("home_search_btn"),
                                         ) {
                                             Icon(Icons.Filled.Search, contentDescription = state.t("nav.search"), tint = CinemaIvory)
                                         }
                                         Box(
                                             modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .cinemaFocusHighlight(RoundedCornerShape(999.dp))
                                                 .clickable { showProfileDialog = true }
+                                                .padding(2.dp)
                                                 .testTag("home_profile_btn"),
                                         ) {
                                             ProfileAvatarBadge(profile = state.activeProfile, size = 30.dp, selected = true)
@@ -672,7 +773,7 @@ private fun RokhouAppRoot(
                                 .clip(RoundedCornerShape(12.dp))
                                 .cinemaFocusHighlight(RoundedCornerShape(12.dp))
                                 .clickable {
-                                    currentRoute = dest.route
+                                    navigateTo(dest.route)
                                     showMoreSheet = false
                                 }
                                 .testTag("more_item_${dest.route}"),
@@ -752,7 +853,7 @@ private fun RokhouAppRoot(
                     TextButton(
                         onClick = {
                             showProfileDialog = false
-                            currentRoute = "settings"
+                            navigateTo("settings")
                         }
                     ) {
                         Text(state.t("nav.settings"), color = CinemaGoldLight)
@@ -771,6 +872,7 @@ private fun RokhouAppRoot(
             FilmDetailSheet(
                 film = film,
                 state = state,
+                onRequestFilmDetails = { vm.loadFilmDetailsIfNeeded(it) },
                 onPlay = { vm.playFilm(it) },
                 onToggleFavorite = { vm.toggleFavorite(it) },
                 onDismiss = { detailFilm = null },
@@ -781,6 +883,7 @@ private fun RokhouAppRoot(
                 series = s,
                 state = state,
                 onRequestEpisodes = { vm.loadSeriesEpisodesIfNeeded(it) },
+                onRetryEpisodes = { vm.loadSeriesEpisodesIfNeeded(it, forceRetry = true) },
                 onPlayEpisode = { ser, seasonNum, ep -> vm.playEpisode(ser, seasonNum, ep) },
                 onToggleFavorite = { vm.toggleFavorite(it) },
                 onDismiss = { detailSeries = null },
@@ -824,6 +927,7 @@ private fun LanguageQuickSwitch(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
+                        .cinemaFocusHighlight(RoundedCornerShape(999.dp))
                         .background(if (active) CinemaGold else Color.Transparent)
                         .clickable { onSelect(lang) }
                         .padding(horizontal = 8.dp, vertical = 4.dp)

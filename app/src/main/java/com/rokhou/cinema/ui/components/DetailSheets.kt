@@ -39,6 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -67,6 +68,7 @@ import com.rokhou.cinema.model.SeriesItem
 import com.rokhou.cinema.ui.RokhouUiState
 import com.rokhou.cinema.ui.theme.CinemaBg
 import com.rokhou.cinema.ui.theme.CinemaBorder
+import com.rokhou.cinema.ui.theme.CinemaCrimson
 import com.rokhou.cinema.ui.theme.CinemaGlass
 import com.rokhou.cinema.ui.theme.CinemaGold
 import com.rokhou.cinema.ui.theme.CinemaGoldLight
@@ -82,10 +84,22 @@ import com.rokhou.cinema.ui.theme.CinemaSubtext
 fun FilmDetailSheet(
     film: Film,
     state: RokhouUiState,
+    onRequestFilmDetails: (Film) -> Unit = {},
     onPlay: (Film) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    LaunchedEffect(film.id) {
+        onRequestFilmDetails(film)
+    }
+    val extra = state.loadedFilmDetails[film.id]
+    val displayRating = extra?.rating?.takeIf { it > 0.0 } ?: film.rating
+    val displayYear = extra?.year ?: film.year
+    val displayDuration = extra?.durationMinutes ?: film.duration
+    val displayPlot = extra?.plot?.takeIf { it.isNotBlank() } ?: film.synopsis.get(state.lang)
+    val displayDirector = extra?.director?.takeIf { it.isNotBlank() } ?: film.director
+    val displayCast = extra?.cast?.takeIf { it.isNotEmpty() } ?: film.cast
+    val displayBackdrop = extra?.backdrop?.takeIf { it.isNotBlank() } ?: film.backdrop.ifBlank { film.poster }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isFav = state.favorites.contains(film.id)
     val progress = remember(state.history, film.id) {
@@ -107,9 +121,9 @@ fun FilmDetailSheet(
             ) {
                 val resId = film.localBackdropRes
                 val previewPainter = if (LocalInspectionMode.current && resId != null) painterResource(resId) else null
-                if (resId != null || film.backdrop.isNotBlank() || film.poster.isNotBlank()) {
+                if (resId != null || displayBackdrop.isNotBlank()) {
                     AsyncImage(
-                        model = resId ?: film.backdrop.ifBlank { film.poster },
+                        model = resId ?: displayBackdrop,
                         contentDescription = film.title.get(state.lang),
                         placeholder = previewPainter,
                         error = previewPainter,
@@ -177,10 +191,10 @@ fun FilmDetailSheet(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(Icons.Filled.Star, null, tint = CinemaGoldLight, modifier = Modifier.size(14.dp))
-                            Text("%.1f".format(film.rating), color = CinemaGoldLight, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                            Text("%.1f".format(displayRating), color = CinemaGoldLight, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
                         }
                     }
-                    Text("${film.year} • ${film.duration} ${state.t("common.min")}", color = CinemaSilver, style = MaterialTheme.typography.bodyMedium)
+                    Text("$displayYear • $displayDuration ${state.t("common.min")}", color = CinemaSilver, style = MaterialTheme.typography.bodyMedium)
                 }
                 Text(film.title.get(state.lang), style = MaterialTheme.typography.displayMedium, color = CinemaIvory)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -210,12 +224,12 @@ fun FilmDetailSheet(
                             .clip(RoundedCornerShape(2.dp)),
                     )
                 }
-                Text(film.synopsis.get(state.lang), style = MaterialTheme.typography.bodyLarge, color = CinemaIvory.copy(alpha = 0.90f))
-                if (film.director.isNotBlank()) {
-                    Text("${state.t("common.director")}: ${film.director}", style = MaterialTheme.typography.bodyMedium, color = CinemaSubtext)
+                Text(displayPlot, style = MaterialTheme.typography.bodyLarge, color = CinemaIvory.copy(alpha = 0.90f))
+                if (displayDirector.isNotBlank()) {
+                    Text("${state.t("common.director")}: $displayDirector", style = MaterialTheme.typography.bodyMedium, color = CinemaSubtext)
                 }
-                if (film.cast.isNotEmpty()) {
-                    Text("${state.t("common.cast")}: ${film.cast.joinToString(", ")}", style = MaterialTheme.typography.bodyMedium, color = CinemaSubtext)
+                if (displayCast.isNotEmpty()) {
+                    Text("${state.t("common.cast")}: ${displayCast.joinToString(", ")}", style = MaterialTheme.typography.bodyMedium, color = CinemaSubtext)
                 }
                 Spacer(Modifier.height(6.dp))
                 Button(
@@ -250,6 +264,7 @@ fun SeriesDetailSheet(
     series: SeriesItem,
     state: RokhouUiState,
     onRequestEpisodes: (SeriesItem) -> Unit,
+    onRetryEpisodes: (SeriesItem) -> Unit = {},
     onToggleFavorite: (String) -> Unit,
     onPlayEpisode: (SeriesItem, Int, Episode) -> Unit,
     onDismiss: () -> Unit,
@@ -260,6 +275,7 @@ fun SeriesDetailSheet(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val effectiveSeasons = series.seasons.ifEmpty { state.loadedSeriesSeasons[series.id].orEmpty() }
+    val episodeError = state.seriesEpisodeErrors[series.id]
     val isLoading = state.loadingSeriesId == series.id && effectiveSeasons.isEmpty()
     val isFav = state.favorites.contains(series.id)
     var selectedSeasonIdx by remember(series.id) { mutableIntStateOf(0) }
@@ -351,6 +367,32 @@ fun SeriesDetailSheet(
                             CircularProgressIndicator(color = CinemaGold, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(12.dp))
                             Text(state.t("series.loadingEpisodes"), color = CinemaSilver)
+                        }
+                    }
+                }
+                currentSeason == null && !episodeError.isNullOrBlank() -> {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 22.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = episodeError,
+                                color = CinemaCrimson,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            OutlinedButton(
+                                onClick = { onRetryEpisodes(series) },
+                                border = BorderStroke(1.dp, CinemaGold.copy(alpha = 0.6f)),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .cinemaFocusHighlight(RoundedCornerShape(10.dp))
+                                    .testTag("retry_episodes_btn"),
+                            ) {
+                                Text(state.t("series.retryEpisodes"), color = CinemaGoldLight, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }

@@ -34,9 +34,16 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import com.rokhou.cinema.ui.TvRemoteController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -59,8 +66,10 @@ fun SplashScreen(
     val alpha = remember { Animatable(0f) }
     val scale = remember { Animatable(0.92f) }
     val progress = remember { Animatable(0f) }
+    val splashFocus = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
+        runCatching { splashFocus.requestFocus() }
         alpha.animateTo(1f, tween(520))
         scale.animateTo(1f, tween(650))
     }
@@ -70,12 +79,28 @@ fun SplashScreen(
         onFinished()
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(CinemaBg)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CinemaBg)
+            .focusRequester(splashFocus)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown &&
+                    TvRemoteController.isConfirmKey(event.nativeKeyEvent.keyCode)
+                ) {
+                    onFinished()
+                    true
+                } else false
+            },
+    ) {
         Image(
             painter = painterResource(R.drawable.img_splash_cinema),
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .scale(1.0f + progress.value * 0.12f),
         )
         Box(
             modifier = Modifier
@@ -83,9 +108,9 @@ fun SplashScreen(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            CinemaBg.copy(alpha = 0.45f),
-                            CinemaBg.copy(alpha = 0.68f),
-                            CinemaBg.copy(alpha = 0.96f),
+                            CinemaBg.copy(alpha = 0.28f),
+                            CinemaBg.copy(alpha = 0.50f),
+                            CinemaBg.copy(alpha = 0.88f),
                         )
                     )
                 )
@@ -174,7 +199,7 @@ fun SplashScreen(
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "v1.1.1",
+                    text = "v1.2.3",
                     style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.sp),
                     color = CinemaIvory.copy(alpha = 0.65f),
                 )

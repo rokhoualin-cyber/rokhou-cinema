@@ -4,10 +4,15 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rokhou.cinema.data.CatalogData
+import com.rokhou.cinema.data.DefaultSubscriptionConfig
 import com.rokhou.cinema.data.IptvClient
+import com.rokhou.cinema.data.IptvErrorKind
 import com.rokhou.cinema.data.PlaylistCache
 import com.rokhou.cinema.data.RokhouStore
+import com.rokhou.cinema.data.SecureSubscriptionStorage
 import com.rokhou.cinema.data.Strings
+import com.rokhou.cinema.data.XtreamVodDetails
+import com.rokhou.cinema.data.classifyIptvError
 import com.rokhou.cinema.model.AppLanguage
 import com.rokhou.cinema.model.AppSettings
 import com.rokhou.cinema.model.BackgroundSection
@@ -47,12 +52,15 @@ data class RokhouUiState(
     val recentSearches: List<String> = emptyList(),
     val importedPlaylist: ImportedPlaylist? = null,
     val syncingSubscriptionId: String? = null,
+    val testingSubscriptionId: String? = null,
     val parentalUnlocked: Boolean = false,
     val activePlayback: PlaybackRequest? = null,
     val snackMessage: String? = null,
     val pairingCode: String = "",
     val loadingSeriesId: String? = null,
     val loadedSeriesSeasons: Map<String, List<Season>> = emptyMap(),
+    val seriesEpisodeErrors: Map<String, String> = emptyMap(),
+    val loadedFilmDetails: Map<String, XtreamVodDetails> = emptyMap(),
 ) {
     val lang: AppLanguage get() = settings.language
     val activeSubscription: Subscription?
@@ -68,13 +76,13 @@ data class RokhouUiState(
             )
 
     val displayChannels: List<Channel>
-        get() = importedPlaylist?.channels?.takeIf { it.isNotEmpty() } ?: CatalogData.channels
+        get() = if (isUsingImportedCatalog) importedPlaylist?.channels.orEmpty() else CatalogData.channels
 
     val displayFilms: List<Film>
-        get() = importedPlaylist?.movies?.takeIf { it.isNotEmpty() } ?: CatalogData.films
+        get() = if (isUsingImportedCatalog) importedPlaylist?.movies.orEmpty() else CatalogData.films
 
     val displaySeries: List<SeriesItem>
-        get() = importedPlaylist?.series?.takeIf { it.isNotEmpty() } ?: CatalogData.series
+        get() = if (isUsingImportedCatalog) importedPlaylist?.series.orEmpty() else CatalogData.series
 
     val recentChannels: List<Channel>
         get() = recentChannelIds.mapNotNull { id -> displayChannels.firstOrNull { it.id == id } }
@@ -84,6 +92,7 @@ data class RokhouUiState(
 
 class RokhouViewModel(application: Application) : AndroidViewModel(application) {
     private val store = RokhouStore(application.applicationContext)
+    private val vault = SecureSubscriptionStorage(application.applicationContext)
     private val cache = PlaylistCache(application.applicationContext)
     private val iptvClient = IptvClient()
 
@@ -93,18 +102,61 @@ class RokhouViewModel(application: Application) : AndroidViewModel(application) 
     private val pairingCode = MutableStateFlow(generatePairingCode())
     private val importedPlaylist = MutableStateFlow<ImportedPlaylist?>(null)
     private val syncingSubscriptionId = MutableStateFlow<String?>(null)
+    private val testingSubscriptionId = MutableStateFlow<String?>(null)
     private val loadingSeriesId = MutableStateFlow<String?>(null)
     private val loadedSeriesSeasons = MutableStateFlow<Map<String, List<Season>>>(emptyMap())
+    private val seriesEpisodeErrors = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val loadedFilmDetails = MutableStateFlow<Map<String, XtreamVodDetails>>(emptyMap())
 
     private var activeSyncJob: Job? = null
+    private var activeTestJob: Job? = null
     private var activeEpisodeJob: Job? = null
+    private var activeVodInfoJob: Job? = null
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
-            val subs = store.subscriptionsFlow.first()
+            // 1. Load encrypted subscription vault; migrate legacy plaintext DataStore if present
+            var subs = vault.load()
+            if (subs.isEmpty()) {
+                val legacy = store.subscriptionsFlow.first()
+                if (legacy.isNotEmpty()) {
+                    vault.save(legacy)
+                    store.clearLegacySubscriptions()
+                    subs = legacy
+                }
+            }
+
+            // 2. One-time default migration to SilverVPN Stalker Portal (v1.2.3, version 2)
+            //    Preserves any previous Xtream/M3U subscription as an optional inactive entry.
+            val currentVersion = store.defaultSubVersionFlow.first()
+            if (currentVersion < DefaultSubscriptionConfig.CURRENT_DEFAULT_VERSION) {
+                val silver = DefaultSubscriptionConfig.createDefaultSubscription()
+                val preserved = subs
+                    .filterNot { it.id == silver.id }
+                    .map { existing ->
+                        if (existing.id == DefaultSubscriptionConfig.LEGACY_XTREAM_DEFAULT_ID) {
+                            existing.copy(isActive = false, isBuiltIn = false)
+                        } else {
+                            existing.copy(isActive = false)
+                        }
+                    }
+                val migrated = listOf(silver) + preserved
+                vault.save(migrated)
+                store.setDefaultSubVersion(DefaultSubscriptionConfig.CURRENT_DEFAULT_VERSION)
+                subs = migrated
+            }
+
             val active = subs.firstOrNull { it.isActive } ?: subs.firstOrNull()
             if (active != null) {
-                importedPlaylist.value = cache.load(active.id)
+                val cached = cache.load(active.id)
+                if (cached != null) {
+                    importedPlaylist.value = cached
+                }
+                val staleMs = 6L * 60L * 60L * 1000L
+                val isStale = cached == null || (System.currentTimeMillis() - cached.syncedAt) > staleMs
+                if (isStale) {
+                    syncSubscription(active)
+                }
             }
         }
     }
@@ -119,8 +171,11 @@ class RokhouViewModel(application: Application) : AndroidViewModel(application) 
     private data class CatalogUi(
         val playlist: ImportedPlaylist?,
         val syncingId: String?,
+        val testingId: String?,
         val loadingSeries: String?,
         val seasonsMap: Map<String, List<Season>>,
+        val episodeErrors: Map<String, String>,
+        val filmDetails: Map<String, XtreamVodDetails>,
     )
 
     private data class PersonalUi(
@@ -132,14 +187,30 @@ class RokhouViewModel(application: Application) : AndroidViewModel(application) 
     val uiState: StateFlow<RokhouUiState> = combine(
         combine(
             store.settingsFlow,
-            store.subscriptionsFlow,
+            vault.subscriptionsFlow,
             store.favoritesFlow,
             store.historyFlow,
         ) { s, subs, favs, hist -> listOf(s, subs, favs, hist) },
         combine(store.profilesFlow, store.recentChannelsFlow, store.recentSearchesFlow, ::PersonalUi),
         combine(
             combine(parentalUnlocked, activePlayback, snackMessage, pairingCode, ::ExtraUi),
-            combine(importedPlaylist, syncingSubscriptionId, loadingSeriesId, loadedSeriesSeasons, ::CatalogUi),
+            combine(
+                combine(importedPlaylist, syncingSubscriptionId, testingSubscriptionId) { p, s, t -> Triple(p, s, t) },
+                combine(loadingSeriesId, loadedSeriesSeasons, seriesEpisodeErrors, loadedFilmDetails) { l, m, e, f ->
+                    listOf(l, m, e, f)
+                },
+            ) { a, b ->
+                @Suppress("UNCHECKED_CAST")
+                CatalogUi(
+                    playlist = a.first,
+                    syncingId = a.second,
+                    testingId = a.third,
+                    loadingSeries = b[0] as String?,
+                    seasonsMap = b[1] as Map<String, List<Season>>,
+                    episodeErrors = b[2] as Map<String, String>,
+                    filmDetails = b[3] as Map<String, XtreamVodDetails>,
+                )
+            },
         ) { extra, cat -> extra to cat },
     ) { core, personal, (extra, cat) ->
         @Suppress("UNCHECKED_CAST")
@@ -153,12 +224,15 @@ class RokhouViewModel(application: Application) : AndroidViewModel(application) 
             recentSearches = personal.recentSearches,
             importedPlaylist = cat.playlist,
             syncingSubscriptionId = cat.syncingId,
+            testingSubscriptionId = cat.testingId,
             parentalUnlocked = extra.unlocked,
             activePlayback = extra.playback,
             snackMessage = extra.snack,
             pairingCode = extra.code,
             loadingSeriesId = cat.loadingSeries,
             loadedSeriesSeasons = cat.seasonsMap,
+            seriesEpisodeErrors = cat.episodeErrors,
+            loadedFilmDetails = cat.filmDetails,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -271,6 +345,10 @@ class RokhouViewModel(application: Application) : AndroidViewModel(application) 
 
     fun playFilm(film: Film) {
         val lang = uiState.value.lang
+        val activeSub = uiState.value.activeSubscription
+        val subHeaders = if (activeSub?.type == SubscriptionType.STALKER && film.sourceSubscriptionId == activeSub.id) {
+            iptvClient.stalkerHeaders(activeSub.id)
+        } else emptyMap()
         val req = PlaybackRequest(
             id = film.id,
             kind = MediaKind.FILM,
@@ -282,27 +360,66 @@ class RokhouViewModel(application: Application) : AndroidViewModel(application) 
             isLive = false,
             posterUrl = film.backdrop.ifBlank { film.poster },
             streamUrl = film.streamUrl?.takeIf { isValidHttpUrl(it) },
+            httpHeaders = subHeaders,
         )
         activePlayback.value = req
         saveProgress(req, 0.08f)
+
+        val cmd = film.stalkerCmd
+        if (!cmd.isNullOrBlank() && activeSub?.type == SubscriptionType.STALKER && film.sourceSubscriptionId == activeSub.id) {
+            viewModelScope.launch {
+                iptvClient.resolveStalkerPlayback(activeSub, cmd, mediaType = "vod")
+                    .onSuccess { (url, headers) ->
+                        if (activePlayback.value?.id == req.id) {
+                            activePlayback.value = req.copy(streamUrl = url, httpHeaders = headers)
+                        }
+                    }
+            }
+        }
     }
 
-    fun loadSeriesEpisodesIfNeeded(series: SeriesItem) {
+    fun loadFilmDetailsIfNeeded(film: Film) {
+        if (film.remoteVodId.isNullOrBlank()) return
+        if (loadedFilmDetails.value.containsKey(film.id)) return
+        val sub = uiState.value.activeSubscription ?: return
+        if (sub.type != SubscriptionType.XTREAM) return
+
+        activeVodInfoJob?.cancel()
+        activeVodInfoJob = viewModelScope.launch {
+            val res = iptvClient.fetchXtreamVodInfo(sub, film)
+            res.onSuccess { details ->
+                loadedFilmDetails.value = loadedFilmDetails.value + (film.id to details)
+            }
+        }
+    }
+
+    fun loadSeriesEpisodesIfNeeded(series: SeriesItem, forceRetry: Boolean = false) {
         if (series.seasons.isNotEmpty()) return
         if (series.remoteSeriesId.isNullOrBlank()) return
-        if (loadedSeriesSeasons.value.containsKey(series.id)) return
+        if (!forceRetry && loadedSeriesSeasons.value.containsKey(series.id)) return
         val sub = uiState.value.activeSubscription ?: return
         if (sub.type != SubscriptionType.XTREAM) return
 
         activeEpisodeJob?.cancel()
         activeEpisodeJob = viewModelScope.launch {
             loadingSeriesId.value = series.id
-            val result = iptvClient.fetchXtreamSeriesEpisodes(sub, series)
-            result.onSuccess { seasons ->
-                loadedSeriesSeasons.value = loadedSeriesSeasons.value + (series.id to seasons)
-            }
-            if (loadingSeriesId.value == series.id) {
-                loadingSeriesId.value = null
+            seriesEpisodeErrors.value = seriesEpisodeErrors.value - series.id
+            try {
+                val result = iptvClient.fetchXtreamSeriesEpisodes(sub, series)
+                result.onSuccess { seasons ->
+                    loadedSeriesSeasons.value = loadedSeriesSeasons.value + (series.id to seasons)
+                }.onFailure { err ->
+                    val (kind, safeMsg) = classifyIptvError(err, sub)
+                    seriesEpisodeErrors.value = seriesEpisodeErrors.value + (
+                        series.id to "${localizedIptvError(kind)} ($safeMsg)".take(160)
+                        )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                if (loadingSeriesId.value == series.id) {
+                    loadingSeriesId.value = null
+                }
             }
         }
     }
@@ -329,6 +446,10 @@ class RokhouViewModel(application: Application) : AndroidViewModel(application) 
         val safeList = contextList.ifEmpty { listOf(channel) }
         val idx = safeList.indexOfFirst { it.id == channel.id }.coerceAtLeast(0)
         val country = CatalogData.countries.find { it.code == channel.countryCode }
+        val activeSub = uiState.value.activeSubscription
+        val subHeaders = if (activeSub?.type == SubscriptionType.STALKER && channel.sourceSubscriptionId == activeSub.id) {
+            iptvClient.stalkerHeaders(activeSub.id)
+        } else emptyMap()
         val req = PlaybackRequest(
             id = channel.id,
             kind = MediaKind.CHANNEL,
@@ -340,13 +461,27 @@ class RokhouViewModel(application: Application) : AndroidViewModel(application) 
             isLive = true,
             posterUrl = channel.logoUrl.orEmpty(),
             streamUrl = channel.streamUrl?.takeIf { isValidHttpUrl(it) },
+            fallbackStreamUrl = channel.fallbackStreamUrl?.takeIf { isValidHttpUrl(it) },
             channelList = safeList,
             currentChannelIndex = idx,
+            httpHeaders = subHeaders,
         )
         activePlayback.value = req
         viewModelScope.launch {
             val updated = listOf(channel.id) + uiState.value.recentChannelIds.filterNot { it == channel.id }
             store.saveRecentChannels(updated.take(20))
+        }
+
+        val cmd = channel.stalkerCmd
+        if (!cmd.isNullOrBlank() && activeSub?.type == SubscriptionType.STALKER && channel.sourceSubscriptionId == activeSub.id) {
+            viewModelScope.launch {
+                iptvClient.resolveStalkerPlayback(activeSub, cmd, mediaType = "itv")
+                    .onSuccess { (url, headers) ->
+                        if (activePlayback.value?.id == req.id) {
+                            activePlayback.value = req.copy(streamUrl = url, httpHeaders = headers)
+                        }
+                    }
+            }
         }
     }
 
@@ -415,17 +550,25 @@ class RokhouViewModel(application: Application) : AndroidViewModel(application) 
         autoSync: Boolean = true,
     ) {
         viewModelScope.launch {
-            val current = uiState.value.subscriptions
+            val current = vault.subscriptionsFlow.value
+            val existingById = id?.let { target -> current.find { it.id == target } }
+            val safeServer = if (existingById != null && serverUrl.isBlank()) existingById.serverUrl else serverUrl.trim().trimEnd('/')
+            val safeUser = if (existingById != null && username.isBlank()) existingById.username else username.trim()
+            val safePass = if (existingById != null && password.isBlank()) existingById.password else password.trim()
+            val safeM3u = if (existingById != null && m3uUrl.isBlank()) existingById.m3uUrl else m3uUrl.trim()
+            val safeMac = if (existingById != null && macAddress.isBlank()) existingById.macAddress else macAddress.trim()
+
             val candidate = Subscription(
                 id = id ?: UUID.randomUUID().toString(),
-                name = name.trim(),
+                name = name.trim().ifBlank { existingById?.name ?: DefaultSubscriptionConfig.DEFAULT_SUB_NAME },
                 type = type,
-                serverUrl = serverUrl.trim().trimEnd('/'),
-                username = username.trim(),
-                password = password.trim(),
-                m3uUrl = m3uUrl.trim(),
-                macAddress = macAddress.trim(),
+                serverUrl = safeServer,
+                username = safeUser,
+                password = safePass,
+                m3uUrl = safeM3u,
+                macAddress = safeMac,
                 expiresAt = expiresAt.trim(),
+                isBuiltIn = existingById?.isBuiltIn ?: false,
             )
             val dupKey = candidate.dedupKey()
             val duplicateExisting = if (id == null) current.firstOrNull { it.dedupKey() == dupKey } else null
@@ -442,6 +585,7 @@ class RokhouViewModel(application: Application) : AndroidViewModel(application) 
                 status = SubscriptionStatus.ACTIVE,
                 lastSyncedAt = existingRecord?.lastSyncedAt ?: 0L,
                 lastError = "",
+                isBuiltIn = existingRecord?.isBuiltIn ?: candidate.isBuiltIn,
             )
 
             val nextList = if (existingRecord == null) {
@@ -455,12 +599,91 @@ class RokhouViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
             }
-            store.saveSubscriptions(nextList)
+            vault.save(nextList)
+            iptvClient.clearStalkerSession(targetId)
             if (duplicateExisting != null) {
                 snackMessage.value = uiState.value.t("subs.duplicate")
             }
             if (autoSync) {
                 syncSubscription(merged)
+            }
+        }
+    }
+
+    fun restoreDefaultSubscription() {
+        viewModelScope.launch {
+            val current = vault.subscriptionsFlow.value
+            val def = DefaultSubscriptionConfig.createDefaultSubscription()
+            val exists = current.any { it.id == def.id }
+            val next = if (exists) {
+                current.map {
+                    if (it.id == def.id) def else it.copy(isActive = false)
+                }
+            } else {
+                listOf(def) + current.map { it.copy(isActive = false) }
+            }
+            iptvClient.clearStalkerSession(def.id)
+            vault.save(next)
+            store.setDefaultSubVersion(DefaultSubscriptionConfig.CURRENT_DEFAULT_VERSION)
+            loadedSeriesSeasons.value = emptyMap()
+            seriesEpisodeErrors.value = emptyMap()
+            loadedFilmDetails.value = emptyMap()
+            syncSubscription(def)
+        }
+    }
+
+    fun testConnection(subscription: Subscription) {
+        if (subscription.type != SubscriptionType.XTREAM) {
+            syncSubscription(subscription)
+            return
+        }
+        activeTestJob?.cancel()
+        activeTestJob = viewModelScope.launch {
+            testingSubscriptionId.value = subscription.id
+            try {
+                val res = iptvClient.testXtreamConnection(subscription)
+                res.onSuccess { info ->
+                    val freshList = vault.subscriptionsFlow.value.map { sub ->
+                        if (sub.id == subscription.id) {
+                            sub.copy(
+                                expiresAt = info.expiresAt.ifBlank { sub.expiresAt },
+                                status = SubscriptionStatus.ACTIVE,
+                                lastError = "",
+                                maxConnections = info.maxConnections,
+                                activeConnections = info.activeConnections,
+                                isTrial = info.isTrial,
+                                allowedOutputFormats = info.allowedOutputFormats,
+                            )
+                        } else sub
+                    }
+                    vault.save(freshList)
+                    val expLabel = info.expiresAt.ifBlank { uiState.value.t("subs.unlimited") }
+                    val quota = if (info.maxConnections > 0) " • ${info.activeConnections}/${info.maxConnections}" else ""
+                    snackMessage.value = "${uiState.value.t("subs.testSuccess")} • ${info.status} • $expLabel$quota"
+                }.onFailure { err ->
+                    val (kind, safeMsg) = classifyIptvError(err, subscription)
+                    val status = when (kind) {
+                        IptvErrorKind.SUBSCRIPTION_EXPIRED, IptvErrorKind.SUBSCRIPTION_DISABLED -> SubscriptionStatus.EXPIRED
+                        else -> SubscriptionStatus.ERROR
+                    }
+                    val friendly = localizedIptvError(kind)
+                    val freshList = vault.subscriptionsFlow.value.map { sub ->
+                        if (sub.id == subscription.id) {
+                            sub.copy(status = status, lastError = friendly)
+                        } else sub
+                    }
+                    vault.save(freshList)
+                    snackMessage.value = "${uiState.value.t("subs.testFailed")}: $friendly"
+                    if (safeMsg.isNotBlank() && !safeMsg.contains("http", ignoreCase = true)) {
+                        // Already redacted; intentionally never logged to Logcat
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                if (testingSubscriptionId.value == subscription.id) {
+                    testingSubscriptionId.value = null
+                }
             }
         }
     }
@@ -473,7 +696,8 @@ class RokhouViewModel(application: Application) : AndroidViewModel(application) 
                 val res = iptvClient.syncSubscription(subscription)
                 res.onSuccess { syncResult ->
                     cache.save(syncResult.playlist)
-                    val freshList = uiState.value.subscriptions.map { sub ->
+                    val info = syncResult.accountInfo
+                    val freshList = vault.subscriptionsFlow.value.map { sub ->
                         if (sub.id == subscription.id) {
                             sub.copy(
                                 channelCount = syncResult.playlist.channels.size,
@@ -482,25 +706,40 @@ class RokhouViewModel(application: Application) : AndroidViewModel(application) 
                                 expiresAt = syncResult.expiresAt.ifBlank { sub.expiresAt },
                                 status = SubscriptionStatus.ACTIVE,
                                 lastSyncedAt = syncResult.playlist.syncedAt,
-                                lastError = "",
+                                lastError = syncResult.warnings.joinToString("; ") {
+                                    DefaultSubscriptionConfig.redactSensitive(it, sub)
+                                }.take(160),
+                                maxConnections = info?.maxConnections ?: sub.maxConnections,
+                                activeConnections = info?.activeConnections ?: sub.activeConnections,
+                                isTrial = info?.isTrial ?: sub.isTrial,
+                                allowedOutputFormats = info?.allowedOutputFormats ?: sub.allowedOutputFormats,
                             )
                         } else sub
                     }
-                    store.saveSubscriptions(freshList)
-                    if (uiState.value.activeSubscription?.id == subscription.id) {
+                    vault.save(freshList)
+                    val currentActiveId = freshList.firstOrNull { it.isActive }?.id ?: freshList.firstOrNull()?.id
+                    if (currentActiveId == subscription.id) {
                         importedPlaylist.value = syncResult.playlist
                         loadedSeriesSeasons.value = emptyMap()
+                        seriesEpisodeErrors.value = emptyMap()
+                        loadedFilmDetails.value = emptyMap()
                     }
                     snackMessage.value = "${uiState.value.t("subs.syncSuccess")} • ${syncResult.statusNote}"
                 }.onFailure { err ->
-                    val msg = err.message?.take(120) ?: "Unknown network error"
-                    val freshList = uiState.value.subscriptions.map { sub ->
+                    val (kind, _) = classifyIptvError(err, subscription)
+                    val status = when (kind) {
+                        IptvErrorKind.SUBSCRIPTION_EXPIRED, IptvErrorKind.SUBSCRIPTION_DISABLED -> SubscriptionStatus.EXPIRED
+                        else -> SubscriptionStatus.ERROR
+                    }
+                    val friendly = localizedIptvError(kind)
+                    // Never delete the subscription on transient network failures
+                    val freshList = vault.subscriptionsFlow.value.map { sub ->
                         if (sub.id == subscription.id) {
-                            sub.copy(status = SubscriptionStatus.ERROR, lastError = msg)
+                            sub.copy(status = status, lastError = friendly)
                         } else sub
                     }
-                    store.saveSubscriptions(freshList)
-                    snackMessage.value = "${uiState.value.t("subs.syncFailed")}: $msg"
+                    vault.save(freshList)
+                    snackMessage.value = "${uiState.value.t("subs.syncFailed")}: $friendly"
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -514,11 +753,13 @@ class RokhouViewModel(application: Application) : AndroidViewModel(application) 
 
     fun activateSubscription(id: String) {
         viewModelScope.launch {
-            val next = uiState.value.subscriptions.map { it.copy(isActive = it.id == id) }
-            store.saveSubscriptions(next)
+            val next = vault.subscriptionsFlow.value.map { it.copy(isActive = it.id == id) }
+            vault.save(next)
             val cached = cache.load(id)
             importedPlaylist.value = cached
             loadedSeriesSeasons.value = emptyMap()
+            seriesEpisodeErrors.value = emptyMap()
+            loadedFilmDetails.value = emptyMap()
             val target = next.firstOrNull { it.id == id }
             if (target != null && cached == null) {
                 syncSubscription(target)
@@ -532,16 +773,38 @@ class RokhouViewModel(application: Application) : AndroidViewModel(application) 
                 activeSyncJob?.cancel()
                 syncingSubscriptionId.value = null
             }
+            iptvClient.clearStalkerSession(id)
             cache.delete(id)
-            val remaining = uiState.value.subscriptions.filterNot { it.id == id }
+            val remaining = vault.subscriptionsFlow.value.filterNot { it.id == id }
             val next = if (remaining.isNotEmpty() && remaining.none { it.isActive }) {
                 remaining.mapIndexed { idx, s -> s.copy(isActive = idx == 0) }
             } else remaining
-            store.saveSubscriptions(next)
+            vault.save(next)
             val newActive = next.firstOrNull { it.isActive } ?: next.firstOrNull()
             importedPlaylist.value = newActive?.let { cache.load(it.id) }
             loadedSeriesSeasons.value = emptyMap()
+            seriesEpisodeErrors.value = emptyMap()
+            loadedFilmDetails.value = emptyMap()
         }
+    }
+
+    private fun localizedIptvError(kind: IptvErrorKind): String {
+        val lang = uiState.value.lang
+        val key = when (kind) {
+            IptvErrorKind.AUTH_FAILED -> "subs.errAuth"
+            IptvErrorKind.SUBSCRIPTION_EXPIRED -> "subs.errExpired"
+            IptvErrorKind.SUBSCRIPTION_DISABLED -> "subs.errDisabled"
+            IptvErrorKind.CONNECTION_REFUSED -> "subs.errRefused"
+            IptvErrorKind.DNS_ERROR -> "subs.errDns"
+            IptvErrorKind.NETWORK_TIMEOUT -> "subs.errTimeout"
+            IptvErrorKind.ACCESS_RESTRICTED -> "subs.errRestricted"
+            IptvErrorKind.HTTP_ERROR -> "subs.errHttp"
+            IptvErrorKind.EMPTY_CATALOG -> "subs.errEmpty"
+            IptvErrorKind.INVALID_URL -> "subs.errInvalidUrl"
+            IptvErrorKind.INVALID_RESPONSE -> "subs.errInvalidResponse"
+            IptvErrorKind.UNKNOWN -> "subs.syncFailed"
+        }
+        return Strings.t(lang, key)
     }
 
     fun applyIncomingPairingCode(raw: String) {
@@ -566,7 +829,9 @@ class RokhouViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         super.onCleared()
         activeSyncJob?.cancel()
+        activeTestJob?.cancel()
         activeEpisodeJob?.cancel()
+        activeVodInfoJob?.cancel()
     }
 
     private fun generatePairingCode(): String {

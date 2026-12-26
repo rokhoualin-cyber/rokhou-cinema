@@ -75,7 +75,6 @@ fun KidsScreen(
         item {
             CinemaHairlineHeader(
                 title = state.t("nav.kids"),
-                subtitle = state.t("kids.subtitle"),
                 trailing = {
                     Surface(
                         color = CinemaGold.copy(alpha = 0.2f),

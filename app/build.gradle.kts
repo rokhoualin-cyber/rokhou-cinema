@@ -12,8 +12,8 @@ android {
         applicationId = "com.aistudio.rokhoucinema.xkmtqz"
         minSdk = 24
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.1.1"
+        versionCode = 7
+        versionName = "1.2.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

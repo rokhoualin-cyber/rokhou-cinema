@@ -123,22 +123,33 @@ fun LiveTvScreen(
         item {
             CinemaHairlineHeader(
                 title = state.t("nav.live"),
-                subtitle = if (importedMode) {
-                    "${state.t("subs.importedBadge")} • ${filtered.size} ${state.t("live.channelsCount")}"
-                } else {
-                    "${state.t("live.subtitle")} • ${filtered.size} ${state.t("live.channelsCount")}"
-                },
                 trailing = {
-                    if (state.settings.parentalLocked && state.parentalUnlocked) {
-                        OutlinedButton(
-                            onClick = onLockParental,
-                            border = BorderStroke(1.dp, CinemaGold.copy(alpha = 0.6f)),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.testTag("live_lock_btn"),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Surface(
+                            color = CinemaGlass,
+                            border = BorderStroke(1.dp, CinemaGold.copy(alpha = 0.45f)),
+                            shape = RoundedCornerShape(999.dp),
                         ) {
-                            Icon(Icons.Filled.Lock, contentDescription = null, tint = CinemaGoldLight, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(state.t("live.lockParental"), color = CinemaGoldLight, style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = "${filtered.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = CinemaGoldLight,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                        if (state.settings.parentalLocked && state.parentalUnlocked) {
+                            OutlinedButton(
+                                onClick = onLockParental,
+                                border = BorderStroke(1.dp, CinemaGold.copy(alpha = 0.6f)),
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.testTag("live_lock_btn"),
+                            ) {
+                                Icon(Icons.Filled.Lock, contentDescription = state.t("live.lockParental"), tint = CinemaGoldLight, modifier = Modifier.size(16.dp))
+                            }
                         }
                     }
                 },

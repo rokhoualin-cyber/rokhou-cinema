@@ -148,7 +148,7 @@ object Strings {
 
         // About
         "about.subtitle" to Triple("إصدار أندرويد الأصلي بتقنية Jetpack Compose", "Application Android native", "Native Android edition"),
-        "about.version" to Triple("الإصدار 1.1.1 (3)", "Version 1.1.1 (3)", "Version 1.1.1 (3)"),
+        "about.version" to Triple("الإصدار 1.2.3 (7)", "Version 1.2.3 (7)", "Version 1.2.3 (7)"),
         "about.description" to Triple(
             "روخو سينما هي واجهة سينما وبث مباشر ليلية مصممة للعرض المريح على الهواتف والأجهزة اللوحية وأجهزة Android TV مع دعم كامل للغة العربية (RTL) والفرنسية والإنجليزية.",
             "ROKHOU CINEMA est une interface cinéma nocturne et IPTV pensée pour téléphones, tablettes et Android TV, avec prise en charge complète arabe (RTL), français et anglais.",
@@ -208,6 +208,29 @@ object Strings {
         "films.featured" to Triple("فيلم مميز", "Film à la une", "Featured Film"),
         "series.featured" to Triple("مسلسل مميز", "Série à la une", "Featured Series"),
         "common.resume" to Triple("متابعة", "Reprendre", "Resume"),
+        "subs.test" to Triple("اختبار", "Tester", "Test"),
+        "subs.testing" to Triple("جارٍ الاختبار...", "Test en cours...", "Testing..."),
+        "subs.testSuccess" to Triple("الاتصال ناجح", "Connexion réussie", "Connection OK"),
+        "subs.testFailed" to Triple("فشل الاتصال", "Échec du test", "Connection failed"),
+        "subs.unlimited" to Triple("غير محدود", "Illimité", "Unlimited"),
+        "subs.trial" to Triple("تجريبي", "Essai", "Trial"),
+        "subs.connections" to Triple("الاتصالات", "Connexions", "Connections"),
+        "series.retryEpisodes" to Triple("إعادة تحميل الحلقات", "Réessayer", "Retry episodes"),
+        "subs.builtInBadge" to Triple("مدمج", "Intégré", "Built-in"),
+        "subs.restoreDefault" to Triple("استعادة الافتراضي", "Restaurer par défaut", "Restore Default"),
+        "subs.keepCredentialHint" to Triple("اترك الحقل فارغاً للإبقاء على القيمة الحالية", "Laisser vide pour conserver la valeur actuelle", "Leave blank to keep current value"),
+        "subs.errAuth" to Triple("فشل المصادقة: بيانات الدخول مرفوضة", "Échec d'authentification : identifiants refusés", "Authentication failed: credentials rejected"),
+        "subs.errExpired" to Triple("انتهت صلاحية الاشتراك", "Abonnement expiré", "Subscription expired"),
+        "subs.errDisabled" to Triple("الاشتراك معطّل أو محظور من المزود", "Abonnement désactivé ou bloqué", "Subscription disabled or banned"),
+        "subs.errRefused" to Triple("تم رفض الاتصال من الخادم", "Connexion refusée par le serveur", "Connection refused by server"),
+        "subs.errDns" to Triple("خطأ DNS: تعذّر العثور على عنوان الخادم", "Erreur DNS : serveur introuvable", "DNS error: server address not found"),
+        "subs.errTimeout" to Triple("انتهت مهلة الاتصال بالخادم", "Délai d'attente dépassé", "Connection timed out"),
+        "subs.errRestricted" to Triple("الوصول مرفوض (403) أو قيود User-Agent", "Accès refusé (403) ou restriction User-Agent", "Access restricted (403) or User-Agent blocked"),
+        "subs.errHttp" to Triple("خطأ HTTP من الخادم", "Erreur HTTP du serveur", "Server HTTP error"),
+        "subs.errEmpty" to Triple("نجحت المصادقة لكن القائمة فارغة", "Authentifié mais catalogue vide", "Authenticated, but catalog is empty"),
+        "subs.errInvalidUrl" to Triple("رابط السيرفر غير صالح", "URL serveur invalide", "Invalid server URL"),
+        "subs.errInvalidResponse" to Triple("استجابة غير صالحة من الخادم", "Réponse invalide du serveur", "Invalid server response"),
+        "subs.statusExpired" to Triple("منتهي", "Expiré", "Expired"),
     )
 
     fun t(lang: AppLanguage, key: String): String {

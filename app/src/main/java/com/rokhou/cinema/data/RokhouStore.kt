@@ -3,7 +3,9 @@ package com.rokhou.cinema.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.rokhou.cinema.model.AppSettings
@@ -35,6 +37,8 @@ class RokhouStore(private val context: Context) {
         val PROFILES = stringPreferencesKey("profiles_json")
         val RECENT_CHANNELS = stringPreferencesKey("recent_channels_json")
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches_json")
+        val DEFAULT_SUB_SEEDED = booleanPreferencesKey("default_sub_seeded")
+        val DEFAULT_SUB_VERSION = intPreferencesKey("default_sub_version")
     }
 
     val settingsFlow: Flow<AppSettings> = context.rokhouDataStore.data.map { prefs ->
@@ -81,6 +85,14 @@ class RokhouStore(private val context: Context) {
         else runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
     }
 
+    val defaultSubSeededFlow: Flow<Boolean> = context.rokhouDataStore.data.map { prefs ->
+        prefs[Keys.DEFAULT_SUB_SEEDED] ?: false
+    }
+
+    val defaultSubVersionFlow: Flow<Int> = context.rokhouDataStore.data.map { prefs ->
+        prefs[Keys.DEFAULT_SUB_VERSION] ?: 0
+    }
+
     suspend fun saveSettings(settings: AppSettings) {
         context.rokhouDataStore.edit { it[Keys.SETTINGS] = json.encodeToString(settings) }
     }
@@ -107,5 +119,20 @@ class RokhouStore(private val context: Context) {
 
     suspend fun saveRecentSearches(queries: List<String>) {
         context.rokhouDataStore.edit { it[Keys.RECENT_SEARCHES] = json.encodeToString(queries.take(10)) }
+    }
+
+    suspend fun markDefaultSubSeeded(seeded: Boolean = true) {
+        context.rokhouDataStore.edit { it[Keys.DEFAULT_SUB_SEEDED] = seeded }
+    }
+
+    suspend fun setDefaultSubVersion(version: Int) {
+        context.rokhouDataStore.edit {
+            it[Keys.DEFAULT_SUB_SEEDED] = true
+            it[Keys.DEFAULT_SUB_VERSION] = version
+        }
+    }
+
+    suspend fun clearLegacySubscriptions() {
+        context.rokhouDataStore.edit { it.remove(Keys.SUBSCRIPTIONS) }
     }
 }

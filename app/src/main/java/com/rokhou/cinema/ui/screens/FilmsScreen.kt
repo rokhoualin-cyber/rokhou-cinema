@@ -130,10 +130,20 @@ fun FilmsScreen(
         item(span = { GridItemSpan(maxLineSpan) }) {
             CinemaHairlineHeader(
                 title = state.t("nav.films"),
-                subtitle = if (importedMode) {
-                    "${state.t("subs.importedBadge")} • ${filtered.size}"
-                } else {
-                    "${filtered.size} ${state.t("subs.moviesLabel")}"
+                trailing = {
+                    Surface(
+                        color = CinemaGlass,
+                        border = BorderStroke(1.dp, CinemaGold.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Text(
+                            text = "${filtered.size}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CinemaGoldLight,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
                 },
             )
         }
@@ -165,7 +175,7 @@ fun FilmsScreen(
                             .fillMaxSize()
                             .background(
                                 Brush.horizontalGradient(
-                                    listOf(CinemaBg.copy(alpha = 0.92f), CinemaBg.copy(alpha = 0.55f), Color.Transparent)
+                                    listOf(CinemaBg.copy(alpha = 0.72f), CinemaBg.copy(alpha = 0.25f), Color.Transparent)
                                 )
                             )
                     )

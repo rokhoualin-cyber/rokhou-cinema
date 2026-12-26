@@ -100,25 +100,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Visible Android TV D-pad / keyboard focus ring with refined 3D elevation lift,
- * champagne-gold border sheen, and smooth scale transition.
+ * Visible Android TV D-pad / keyboard focus ring with instant champagne-gold border.
+ *
+ * NOTE: Does NOT add its own `.focusable()` node and avoids scale/shadow animations
+ * so D-pad navigation stays instant and keeps a SINGLE focus stop per item.
  */
 fun Modifier.cinemaFocusHighlight(shape: Shape = RoundedCornerShape(14.dp)): Modifier = composed {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.035f else 1f,
-        animationSpec = tween(160),
-        label = "tv_focus_scale",
-    )
     this
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
-        .then(
-            if (focused) Modifier.shadow(14.dp, shape, ambientColor = CinemaGold, spotColor = CinemaGold)
-            else Modifier
-        )
         .border(
             width = if (focused) 2.dp else 0.dp,
             brush = Brush.linearGradient(
@@ -128,7 +117,6 @@ fun Modifier.cinemaFocusHighlight(shape: Shape = RoundedCornerShape(14.dp)): Mod
             shape = shape,
         )
         .onFocusChanged { focused = it.isFocused || it.hasFocus }
-        .focusable()
 }
 
 fun hueBrush(hue: Float): Brush {
@@ -236,13 +224,13 @@ fun CinemaHairlineHeader(
                 )
             }
             if (!subtitle.isNullOrBlank()) {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = CinemaSilver.copy(alpha = 0.85f),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CinemaGoldLight.copy(alpha = 0.85f),
                     modifier = Modifier.padding(start = 15.dp),
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -449,16 +437,11 @@ fun FilmPosterCard(
             ) {
                 Text(
                     text = film.title.get(lang),
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.labelLarge,
                     color = CinemaIvory,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "${film.year} • ${film.duration}m",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = CinemaSilver.copy(alpha = 0.85f),
                 )
                 if (progressPercent != null && progressPercent > 0f) {
                     Spacer(Modifier.height(3.dp))
@@ -570,21 +553,11 @@ fun SeriesPosterCard(
             ) {
                 Text(
                     text = series.title.get(lang),
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.labelLarge,
                     color = CinemaIvory,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                )
-                val metaText = if (series.seasons.isNotEmpty()) {
-                    "${series.year} • ${series.seasons.size}S • ${series.totalEpisodes}E"
-                } else {
-                    "${series.year}"
-                }
-                Text(
-                    text = metaText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = CinemaSilver.copy(alpha = 0.85f),
                 )
             }
         }
@@ -674,21 +647,21 @@ fun ChannelRowCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = "${country?.flag.orEmpty()} ${channel.countryCode} • #${channel.number}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = CinemaSilver.copy(alpha = 0.85f),
-                    )
-                    LiveEqualizer(color = CinemaLiveRed, height = 10.dp)
-                }
-                if (!channel.nowPlaying.isNullOrBlank()) {
-                    Text(
-                        text = "${nowLabelPrefix.orEmpty()} ${channel.nowPlaying}".trim(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CinemaGoldLight,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    LiveEqualizer(color = CinemaLiveRed, height = 9.dp)
+                    if (!channel.nowPlaying.isNullOrBlank()) {
+                        Text(
+                            text = channel.nowPlaying,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CinemaGoldLight.copy(alpha = 0.9f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        Text(
+                            text = country?.flag.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
                 }
             }
             IconButton(

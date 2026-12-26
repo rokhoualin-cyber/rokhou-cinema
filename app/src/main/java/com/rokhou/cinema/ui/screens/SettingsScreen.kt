@@ -122,7 +122,6 @@ fun SettingsScreen(
         item {
             CinemaHairlineHeader(
                 title = state.t("nav.settings"),
-                subtitle = state.t("settings.subtitle"),
             )
         }
 
@@ -137,10 +136,12 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(state.t("settings.bgAutoMode"), style = MaterialTheme.typography.titleSmall, color = CinemaIvory)
-                        Text(state.t("settings.backgroundsHint"), style = MaterialTheme.typography.bodySmall, color = CinemaSilver)
-                    }
+                    Text(
+                        text = state.t("settings.bgAutoMode"),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = CinemaIvory,
+                        modifier = Modifier.weight(1f),
+                    )
                     Switch(
                         checked = state.settings.backgroundRotation,
                         onCheckedChange = { checked ->
@@ -160,10 +161,12 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(state.t("settings.ambientMotion"), style = MaterialTheme.typography.titleSmall, color = CinemaIvory)
-                        Text(state.t("settings.ambientMotionHint"), style = MaterialTheme.typography.bodySmall, color = CinemaSilver)
-                    }
+                    Text(
+                        text = state.t("settings.ambientMotion"),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = CinemaIvory,
+                        modifier = Modifier.weight(1f),
+                    )
                     Switch(
                         checked = state.settings.ambientMotion,
                         onCheckedChange = { checked ->
@@ -295,7 +298,6 @@ fun SettingsScreen(
                 icon = Icons.Filled.Person,
                 title = state.t("profiles.title"),
             ) {
-                Text(state.t("profiles.subtitle"), style = MaterialTheme.typography.bodySmall, color = CinemaSilver)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(state.profiles, key = { it.id }) { profile ->
                         val active = profile.id == state.activeProfile.id
@@ -353,7 +355,6 @@ fun SettingsScreen(
                 icon = Icons.Filled.Language,
                 title = state.t("settings.language"),
             ) {
-                Text(state.t("settings.languageHint"), style = MaterialTheme.typography.bodySmall, color = CinemaSilver)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(AppLanguage.entries) { lang ->
                         FilterChip(
@@ -379,7 +380,6 @@ fun SettingsScreen(
                 icon = Icons.Filled.Settings,
                 title = state.t("settings.remote"),
             ) {
-                Text(state.t("settings.remoteHint"), style = MaterialTheme.typography.bodySmall, color = CinemaSilver)
                 val opts = listOf(
                     "slow" to state.t("settings.remoteSlow"),
                     "normal" to state.t("settings.remoteNormal"),

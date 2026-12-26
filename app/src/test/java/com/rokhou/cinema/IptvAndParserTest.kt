@@ -1,6 +1,7 @@
 package com.rokhou.cinema
 
 import com.rokhou.cinema.data.BackgroundCatalog
+import com.rokhou.cinema.data.HttpStatusException
 import com.rokhou.cinema.data.IptvClient
 import com.rokhou.cinema.data.IptvHttpTransport
 import com.rokhou.cinema.data.M3uParser
@@ -8,6 +9,7 @@ import com.rokhou.cinema.model.BackgroundSection
 import com.rokhou.cinema.model.Subscription
 import com.rokhou.cinema.model.SubscriptionType
 import com.rokhou.cinema.model.isValidHttpUrl
+import com.rokhou.cinema.model.normalizeXtreamServerUrl
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -161,7 +163,13 @@ class IptvAndParserTest {
     @Test
     fun `stalker handshake succeeds with token and fails without token`() = runTest {
         val okClient = IptvClient(
-            FakeTransport(mapOf("http://stalker.example.com/portal.php" to """{"js":{"token":"TOK123"}}"""))
+            FakeTransport(
+                mapOf(
+                    "http://stalker.example.com/portal.php?type=stb&action=handshake" to """{"js":{"token":"TOK123"}}""",
+                    "http://stalker.example.com/portal.php?type=stb&action=get_profile" to """{"js":{"status":0,"blocked":"0"}}""",
+                    "http://stalker.example.com/portal.php?type=itv&action=get_all_channels" to """{"js":{"data":[{"id":"1","name":"Test HD","cmd":"http://cdn.example.com/1.ts"}]}}""",
+                )
+            )
         )
         val sub = Subscription("st1", "Stalker", SubscriptionType.STALKER, "http://stalker.example.com", macAddress = "00:1A:79:AA:BB:CC")
         assertTrue(okClient.syncSubscription(sub).isSuccess)
@@ -251,5 +259,164 @@ class IptvAndParserTest {
         val m1 = Subscription("3", "M1", SubscriptionType.M3U, m3uUrl = " https://Example.com/list.m3u ")
         val m2 = Subscription("4", "M2", SubscriptionType.M3U, m3uUrl = "https://example.com/list.m3u")
         assertEquals(m1.dedupKey(), m2.dedupKey())
+    }
+
+    @Test
+    fun `normalizeXtreamServerUrl strips endpoint paths query fragments and trailing slashes`() {
+        assertEquals(
+            "http://panel.example.com:8080",
+            normalizeXtreamServerUrl("http://panel.example.com:8080/player_api.php?username=a&password=b#frag"),
+        )
+        assertEquals(
+            "https://iptv.example.org",
+            normalizeXtreamServerUrl("https://iptv.example.org/get.php?type=m3u_plus"),
+        )
+        assertEquals(
+            "http://tv.example.net",
+            normalizeXtreamServerUrl("http://tv.example.net/xmltv.php/"),
+        )
+        assertEquals(
+            "http://tv.example.net",
+            normalizeXtreamServerUrl("  http://tv.example.net///  "),
+        )
+    }
+
+    @Test
+    fun `testXtreamConnection parses rich account info and rejects auth false or html`() = runTest {
+        val base = "http://xt.example.com:8080"
+        val api = "$base/player_api.php?username=bob&password=pw"
+        val okClient = IptvClient(
+            FakeTransport(
+                mapOf(
+                    api to """{
+                        "user_info": {
+                            "auth": 1,
+                            "status": "Active",
+                            "exp_date": "1893456000",
+                            "is_trial": "1",
+                            "active_cons": "2",
+                            "max_connections": "4",
+                            "allowed_output_formats": ["ts"]
+                        },
+                        "server_info": { "server_protocol": "http" }
+                    }"""
+                )
+            )
+        )
+        val sub = Subscription("xt1", "XT", SubscriptionType.XTREAM, "$base/player_api.php?foo=bar", "bob", "pw")
+        val info = okClient.testXtreamConnection(sub).getOrThrow()
+        assertEquals("2030-01-01", info.expiresAt)
+        assertTrue(info.isTrial)
+        assertEquals(2, info.activeConnections)
+        assertEquals(4, info.maxConnections)
+        assertEquals(listOf("ts"), info.allowedOutputFormats)
+
+        val falseAuthClient = IptvClient(
+            FakeTransport(mapOf(api to """{"user_info":{"auth":false,"status":"Active"}}"""))
+        )
+        assertTrue(falseAuthClient.testXtreamConnection(sub).isFailure)
+
+        val htmlClient = IptvClient(
+            FakeTransport(mapOf(api to "<html><body>502 Bad Gateway</body></html>"))
+        )
+        val htmlErr = htmlClient.testXtreamConnection(sub)
+        assertTrue(htmlErr.isFailure)
+        assertTrue(htmlErr.exceptionOrNull()?.message.orEmpty().contains("HTML", ignoreCase = true))
+    }
+
+    @Test
+    fun `xtream sync respects allowed output formats, direct_source, rich metadata, and partial warnings`() = runTest {
+        val base = "http://xt2.example.com"
+        val api = "$base/player_api.php?username=u&password=p"
+        val transport = object : IptvHttpTransport {
+            override suspend fun getText(url: String, headers: Map<String, String>): String {
+                return when {
+                    url.startsWith("$api&action=get_live_categories") ->
+                        """[{"category_id":"1","category_name":"News"}]"""
+                    url.startsWith("$api&action=get_live_streams") ->
+                        """[
+                            {"num":1,"name":"News TS","stream_id":101,"category_id":"1"},
+                            {"num":2,"name":"Direct HD","stream_id":102,"category_id":"1","direct_source":"http://direct.cdn/live/102.m3u8"}
+                        ]"""
+                    url.startsWith("$api&action=get_vod_streams") ->
+                        throw HttpStatusException(500, "Server error 500")
+                    url.startsWith("$api&action=get_vod_categories") ->
+                        """[]"""
+                    url.startsWith("$api&action=get_series_categories") ->
+                        """[{"category_id":"9","category_name":"Drama"}]"""
+                    url.startsWith("$api&action=get_series") ->
+                        """[{"series_id":55,"name":"Noir Show","category_id":"9","rating_5based":4.2,"release_date":"2024-03-10","backdrop_path":["https://img.example.com/bd.jpg"]}]"""
+                    url == api ->
+                        """{"user_info":{"auth":1,"status":"Active","allowed_output_formats":["ts"]}}"""
+                    else -> "[]"
+                }
+            }
+
+            override suspend fun <T> streamText(url: String, headers: Map<String, String>, block: (InputStreamReader) -> T): T {
+                return InputStreamReader(getText(url, headers).byteInputStream(Charsets.UTF_8)).use(block)
+            }
+        }
+
+        val sub = Subscription("xt2", "XT2", SubscriptionType.XTREAM, base, "u", "p")
+        val res = IptvClient(transport).syncSubscription(sub).getOrThrow()
+
+        assertEquals(2, res.playlist.channels.size)
+        assertEquals("$base/live/u/p/101.ts", res.playlist.channels[0].streamUrl)
+        assertEquals("$base/live/u/p/101.m3u8", res.playlist.channels[0].fallbackStreamUrl)
+        assertEquals("http://direct.cdn/live/102.m3u8", res.playlist.channels[1].streamUrl)
+        assertEquals(1, res.playlist.series.size)
+        assertEquals(8.4, res.playlist.series[0].rating, 0.01)
+        assertEquals(2024, res.playlist.series[0].year)
+        assertEquals("https://img.example.com/bd.jpg", res.playlist.series[0].backdrop)
+        assertTrue("Expected warning for VOD 500", res.warnings.isNotEmpty())
+    }
+
+    @Test
+    fun `xtream series info parses JsonArray episodes and HH MM SS durations`() = runTest {
+        val base = "http://xt3.example.com"
+        val api = "$base/player_api.php?username=u&password=p"
+        val transport = FakeTransport(
+            mapOf(
+                "$api&action=get_series_info&series_id=77" to """{
+                    "episodes": [
+                        {"id":"7701","season":1,"episode_num":1,"title":"Opening","container_extension":"mp4","info":{"duration":"01:02:30"}},
+                        {"id":"7702","season":2,"episode_num":1,"title":"Return","container_extension":"mkv","direct_source":"http://direct.cdn/ep2.mkv","info":{"duration":"45:00"}}
+                    ]
+                }"""
+            )
+        )
+        val sub = Subscription("xt3", "XT3", SubscriptionType.XTREAM, base, "u", "p")
+        val series = com.rokhou.cinema.model.SeriesItem(
+            id = "ser_77",
+            title = com.rokhou.cinema.model.LocalizedText("S", "S", "S"),
+            year = 2024,
+            genreIds = emptyList(),
+            rating = 8.0,
+            synopsis = com.rokhou.cinema.model.LocalizedText("", "", ""),
+            creator = "",
+            cast = emptyList(),
+            poster = "",
+            backdrop = "",
+            hue = 0f,
+            seasons = emptyList(),
+            remoteSeriesId = "77",
+        )
+        val seasons = IptvClient(transport).fetchXtreamSeriesEpisodes(sub, series).getOrThrow()
+        assertEquals(2, seasons.size)
+        assertEquals(1, seasons[0].number)
+        assertEquals(62, seasons[0].episodes[0].duration)
+        assertEquals(2, seasons[1].number)
+        assertEquals("http://direct.cdn/ep2.mkv", seasons[1].episodes[0].streamUrl)
+        assertEquals(45, seasons[1].episodes[0].duration)
+    }
+
+    @Test
+    fun `HttpStatusException retryability skips 401 403 404 and retries 429 500 503`() {
+        assertFalse(HttpStatusException(401, "Unauthorized").isRetryable)
+        assertFalse(HttpStatusException(403, "Forbidden").isRetryable)
+        assertFalse(HttpStatusException(404, "Not Found").isRetryable)
+        assertTrue(HttpStatusException(429, "Too Many Requests").isRetryable)
+        assertTrue(HttpStatusException(500, "Internal Error").isRetryable)
+        assertTrue(HttpStatusException(503, "Unavailable").isRetryable)
     }
 }

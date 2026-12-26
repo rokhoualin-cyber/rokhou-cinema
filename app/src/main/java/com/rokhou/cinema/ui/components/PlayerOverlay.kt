@@ -79,7 +79,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -94,15 +94,22 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.rokhou.cinema.model.AppSettings
 import com.rokhou.cinema.model.PlaybackRequest
+import com.rokhou.cinema.ui.TvPlayerKeyAction
+import com.rokhou.cinema.ui.TvRemoteController
 import com.rokhou.cinema.ui.theme.CinemaBg
 import com.rokhou.cinema.ui.theme.CinemaBorder
 import com.rokhou.cinema.ui.theme.CinemaGlassStrong
@@ -128,11 +135,11 @@ fun PlayerOverlay(
     onClose: () -> Unit,
     onUpdateAudioSubtitle: (audio: String, sub: String) -> Unit = { _, _ -> },
 ) {
-    BackHandler(onBack = onClose)
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val rootFocus = remember { FocusRequester() }
+    val playPauseFocus = remember { FocusRequester() }
 
     var controlsVisible by remember { mutableStateOf(true) }
     var isPlaying by remember { mutableStateOf(true) }
@@ -141,11 +148,16 @@ fun PlayerOverlay(
     var activeAudioLang by remember(settings.audioLanguage) { mutableStateOf(settings.audioLanguage) }
     var activeSubLang by remember(settings.subtitleLanguage) { mutableStateOf(settings.subtitleLanguage) }
     var retryNonce by remember { mutableIntStateOf(0) }
-    var useExoPlayer by remember(request.id, request.streamUrl, retryNonce) {
-        mutableStateOf(!request.streamUrl.isNullOrBlank())
+    var triedFallback by remember(request.id, retryNonce) { mutableStateOf(false) }
+    val activeStreamUrl = remember(request.streamUrl, request.fallbackStreamUrl, triedFallback) {
+        if (triedFallback && !request.fallbackStreamUrl.isNullOrBlank()) request.fallbackStreamUrl
+        else request.streamUrl
     }
-    var isBuffering by remember(request.id, request.streamUrl, retryNonce) {
-        mutableStateOf(!request.streamUrl.isNullOrBlank())
+    var useExoPlayer by remember(request.id, activeStreamUrl, retryNonce) {
+        mutableStateOf(!activeStreamUrl.isNullOrBlank())
+    }
+    var isBuffering by remember(request.id, activeStreamUrl, retryNonce) {
+        mutableStateOf(!activeStreamUrl.isNullOrBlank())
     }
     var streamFallbackNotice by remember(request.id, retryNonce) { mutableStateOf(false) }
     var resizeModeIndex by remember { mutableIntStateOf(0) }
@@ -153,38 +165,75 @@ fun PlayerOverlay(
     var realPositionMs by remember(request.id) { mutableLongStateOf(0L) }
     var realDurationMs by remember(request.id) { mutableLongStateOf(0L) }
 
+    BackHandler {
+        onProgressSave(simulatedProgress)
+        onClose()
+    }
+
     val resizeModes = listOf(
         AspectRatioFrameLayout.RESIZE_MODE_FIT,
         AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
         AspectRatioFrameLayout.RESIZE_MODE_FILL,
     )
 
-    val exoPlayer = remember(request.id, request.streamUrl, useExoPlayer, retryNonce) {
-        if (useExoPlayer && !request.streamUrl.isNullOrBlank()) {
-            ExoPlayer.Builder(context).build().apply {
-                val trackParams = trackSelectionParameters.buildUpon()
-                    .setPreferredAudioLanguage(settings.audioLanguage)
-                    .apply {
-                        if (settings.subtitleLanguage == "off") {
-                            setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                        } else {
-                            setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                            setPreferredTextLanguage(settings.subtitleLanguage)
-                        }
-                        when (settings.quality.uppercase()) {
-                            "SD" -> setMaxVideoSize(854, 480)
-                            "HD" -> setMaxVideoSize(1280, 720)
-                            "FHD" -> setMaxVideoSize(1920, 1080)
-                            "4K" -> setMaxVideoSize(3840, 2160)
-                            else -> clearVideoSizeConstraints()
-                        }
+    val exoPlayer = remember(request.id, activeStreamUrl, request.httpHeaders, useExoPlayer, retryNonce) {
+        if (useExoPlayer && !activeStreamUrl.isNullOrBlank()) {
+            val userAgent = request.httpHeaders["User-Agent"]
+                ?: "ROKHOU-CINEMA/1.2.3 (Android TV; IPTV)"
+            val httpFactory = DefaultHttpDataSource.Factory()
+                .setUserAgent(userAgent)
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(15_000)
+                .setReadTimeoutMs(15_000)
+                .apply {
+                    if (request.httpHeaders.isNotEmpty()) {
+                        setDefaultRequestProperties(request.httpHeaders)
                     }
-                    .build()
-                trackSelectionParameters = trackParams
-                setMediaItem(MediaItem.fromUri(request.streamUrl))
-                prepare()
-                playWhenReady = true
+                }
+            val extractors = DefaultExtractorsFactory()
+                .setConstantBitrateSeekingEnabled(true)
+            val lowerUrl = activeStreamUrl.lowercase().substringBefore('?')
+            val isTsStream = lowerUrl.endsWith(".ts")
+            val isHlsStream = lowerUrl.endsWith(".m3u8")
+            val mediaItemBuilder = MediaItem.Builder().setUri(activeStreamUrl)
+            when {
+                isTsStream -> mediaItemBuilder.setMimeType(MimeTypes.VIDEO_MP2T)
+                isHlsStream -> mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
             }
+            val mediaItem = mediaItemBuilder.build()
+            ExoPlayer.Builder(context)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory, extractors))
+                .build()
+                .apply {
+                    val trackParams = trackSelectionParameters.buildUpon()
+                        .setPreferredAudioLanguage(settings.audioLanguage)
+                        .apply {
+                            if (settings.subtitleLanguage == "off") {
+                                setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                            } else {
+                                setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                setPreferredTextLanguage(settings.subtitleLanguage)
+                            }
+                            when (settings.quality.uppercase()) {
+                                "SD" -> setMaxVideoSize(854, 480)
+                                "HD" -> setMaxVideoSize(1280, 720)
+                                "FHD" -> setMaxVideoSize(1920, 1080)
+                                "4K" -> setMaxVideoSize(3840, 2160)
+                                else -> clearVideoSizeConstraints()
+                            }
+                        }
+                        .build()
+                    trackSelectionParameters = trackParams
+                    if (isTsStream) {
+                        val tsSource = ProgressiveMediaSource.Factory(httpFactory, extractors)
+                            .createMediaSource(mediaItem)
+                        setMediaSource(tsSource)
+                    } else {
+                        setMediaItem(mediaItem)
+                    }
+                    prepare()
+                    playWhenReady = true
+                }
         } else null
     }
 
@@ -212,9 +261,15 @@ fun PlayerOverlay(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                streamFallbackNotice = true
-                useExoPlayer = false
-                isBuffering = false
+                val fallback = request.fallbackStreamUrl
+                if (!triedFallback && !fallback.isNullOrBlank() && fallback != activeStreamUrl) {
+                    triedFallback = true
+                    isBuffering = true
+                } else {
+                    streamFallbackNotice = true
+                    useExoPlayer = false
+                    isBuffering = false
+                }
             }
         }
         exoPlayer?.addListener(listener)
@@ -229,8 +284,14 @@ fun PlayerOverlay(
         exoPlayer?.volume = if (isMuted) 0f else 1f
     }
 
-    LaunchedEffect(request.id) {
-        runCatching { rootFocus.requestFocus() }
+    LaunchedEffect(request.id, controlsVisible, showTracksDialog) {
+        if (showTracksDialog) return@LaunchedEffect
+        delay(60L)
+        if (controlsVisible) {
+            runCatching { playPauseFocus.requestFocus() }
+        } else {
+            runCatching { rootFocus.requestFocus() }
+        }
     }
 
     // Sync real ExoPlayer timeline OR simulate timeline in preview mode
@@ -266,59 +327,91 @@ fun PlayerOverlay(
 
     val canZap = request.isLive && request.channelList.size > 1
 
+    fun seekVodBy(deltaMs: Long) {
+        val player = exoPlayer
+        if (player != null && realDurationMs > 0L) {
+            val target = (player.currentPosition + deltaMs).coerceIn(0L, realDurationMs)
+            player.seekTo(target)
+            realPositionMs = target
+            simulatedProgress = (target.toFloat() / realDurationMs.toFloat()).coerceIn(0f, 1f)
+        } else {
+            val deltaFrac = if (deltaMs >= 0) 0.06f else -0.06f
+            simulatedProgress = (simulatedProgress + deltaFrac).coerceIn(0f, 1f)
+        }
+        controlsVisible = true
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(CinemaBg)
             .focusRequester(rootFocus)
             .focusable()
-            .onKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
-                when (event.nativeKeyEvent.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
-                        if (canZap) {
-                            onZapChannel(-1)
-                            true
-                        } else {
-                            controlsVisible = true
-                            false
-                        }
+            .onPreviewKeyEvent { event ->
+                if (showTracksDialog || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (TvRemoteController.shouldIgnoreKeyRepeat(
+                        event.nativeKeyEvent.keyCode,
+                        event.nativeKeyEvent.repeatCount,
+                    )
+                ) {
+                    return@onPreviewKeyEvent true
+                }
+                val action = TvRemoteController.resolvePlayerKeyAction(
+                    keyCode = event.nativeKeyEvent.keyCode,
+                    isLive = request.isLive,
+                    canZap = canZap,
+                    controlsVisible = controlsVisible,
+                    remoteSensitivity = settings.remoteSensitivity,
+                )
+                when (action) {
+                    TvPlayerKeyAction.PassThrough -> false
+                    TvPlayerKeyAction.ConsumeNoOp -> true
+                    TvPlayerKeyAction.ToggleControls -> {
+                        controlsVisible = !controlsVisible
+                        true
                     }
-                    KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                        if (canZap) {
-                            onZapChannel(1)
-                            true
-                        } else {
-                            controlsVisible = true
-                            false
-                        }
+                    TvPlayerKeyAction.ShowControls -> {
+                        controlsVisible = true
+                        true
                     }
-                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> {
+                    TvPlayerKeyAction.TogglePlayPause -> {
                         isPlaying = !isPlaying
                         controlsVisible = true
                         true
                     }
-                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                        controlsVisible = !controlsVisible
+                    TvPlayerKeyAction.Play -> {
+                        isPlaying = true
+                        controlsVisible = true
                         true
                     }
-                    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        if (!request.isLive) {
-                            exoPlayer?.seekTo((exoPlayer.currentPosition + 10_000L).coerceAtLeast(0L))
-                            simulatedProgress = (simulatedProgress + 0.08f).coerceAtMost(1f)
-                            controlsVisible = true
-                            true
-                        } else false
+                    TvPlayerKeyAction.Pause -> {
+                        isPlaying = false
+                        controlsVisible = true
+                        true
                     }
-                    KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        if (!request.isLive) {
-                            exoPlayer?.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
-                            simulatedProgress = (simulatedProgress - 0.08f).coerceAtLeast(0f)
-                            controlsVisible = true
-                            true
-                        } else false
+                    TvPlayerKeyAction.StopAndClose, TvPlayerKeyAction.Close -> {
+                        onProgressSave(simulatedProgress)
+                        onClose()
+                        true
                     }
-                    else -> false
+                    TvPlayerKeyAction.ToggleMute -> {
+                        isMuted = !isMuted
+                        controlsVisible = true
+                        true
+                    }
+                    TvPlayerKeyAction.ToggleTracks -> {
+                        showTracksDialog = !showTracksDialog
+                        controlsVisible = true
+                        true
+                    }
+                    is TvPlayerKeyAction.ZapChannel -> {
+                        onZapChannel(action.offset)
+                        true
+                    }
+                    is TvPlayerKeyAction.SeekByMs -> {
+                        seekVodBy(action.deltaMs)
+                        true
+                    }
                 }
             }
             .clickable(
@@ -331,6 +424,8 @@ fun PlayerOverlay(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         useController = false
+                        isFocusable = false
+                        isFocusableInTouchMode = false
                         player = exoPlayer
                         resizeMode = resizeModes[resizeModeIndex]
                     }
@@ -502,6 +597,26 @@ fun PlayerOverlay(
                             )
                         }
                         Spacer(Modifier.width(12.dp))
+                        if (request.isLive && request.posterUrl.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(hueBrush(request.hue))
+                                    .border(1.dp, CinemaGold.copy(alpha = 0.55f), RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AsyncImage(
+                                    model = request.posterUrl,
+                                    contentDescription = request.title,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(4.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = request.title,
@@ -640,8 +755,7 @@ fun PlayerOverlay(
                             } else if (!request.isLive) {
                                 IconButton(
                                     onClick = {
-                                        exoPlayer?.seekTo(((exoPlayer.currentPosition) - 10_000).coerceAtLeast(0))
-                                        simulatedProgress = (simulatedProgress - 0.08f).coerceAtLeast(0f)
+                                        seekVodBy(-TvRemoteController.seekStepMs(settings.remoteSensitivity))
                                     },
                                     modifier = Modifier.cinemaFocusHighlight(CircleShape),
                                 ) {
@@ -657,6 +771,7 @@ fun PlayerOverlay(
                             Box(
                                 modifier = Modifier
                                     .size(60.dp)
+                                    .focusRequester(playPauseFocus)
                                     .clip(CircleShape)
                                     .cinemaFocusHighlight(CircleShape)
                                     .background(Brush.linearGradient(listOf(CinemaGoldLight, CinemaGold)))
@@ -690,8 +805,7 @@ fun PlayerOverlay(
                                 Spacer(Modifier.width(22.dp))
                                 IconButton(
                                     onClick = {
-                                        exoPlayer?.seekTo((exoPlayer.currentPosition) + 10_000)
-                                        simulatedProgress = (simulatedProgress + 0.08f).coerceAtMost(1f)
+                                        seekVodBy(TvRemoteController.seekStepMs(settings.remoteSensitivity))
                                     },
                                     modifier = Modifier.cinemaFocusHighlight(CircleShape),
                                 ) {

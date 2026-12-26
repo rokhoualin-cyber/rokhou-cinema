@@ -136,7 +136,6 @@ fun SearchScreen(
         item {
             CinemaHairlineHeader(
                 title = state.t("nav.search"),
-                subtitle = state.t("search.subtitle"),
             )
         }
 
@@ -191,12 +190,6 @@ fun SearchScreen(
                             .testTag("global_search_input"),
                     )
                 }
-                Text(
-                    text = state.t("search.hintTv"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = CinemaSubtext,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
             }
         }
 

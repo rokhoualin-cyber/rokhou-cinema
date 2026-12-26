@@ -2,14 +2,14 @@ package com.rokhou.cinema.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Nocturnal luxury cinema 1.1.1 design tokens
-val CinemaBg = Color(0xFF07080C)
-val CinemaSecondary = Color(0xFF12151E)
-val CinemaGlass = Color(0xBF121622)
-val CinemaGlassStrong = Color(0xE00C0F18)
-val CinemaMuted = Color(0xFF1A1F2B)
-val CinemaBorder = Color(0xFF282F40)
-val CinemaSpecular = Color(0x47E8B44A)
+// Nocturnal luxury cinema 1.2.0 airy glass tokens
+val CinemaBg = Color(0xFF06070B)
+val CinemaSecondary = Color(0xFF0F131D)
+val CinemaGlass = Color(0x6E101420)
+val CinemaGlassStrong = Color(0xA60B0E17)
+val CinemaMuted = Color(0x99191E2B)
+val CinemaBorder = Color(0x4DFFFFFF)
+val CinemaSpecular = Color(0x66E8B44A)
 val CinemaGold = Color(0xFFE8B44A)
 val CinemaGoldLight = Color(0xFFF6D485)
 val CinemaGoldDim = Color(0xFFB5862A)
