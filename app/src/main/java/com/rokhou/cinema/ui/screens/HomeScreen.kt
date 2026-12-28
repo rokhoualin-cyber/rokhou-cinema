@@ -252,6 +252,14 @@ fun HomeScreen(
                         }
 
                         Text(
+                            text = "ROKHOU CINEMA  •  PRIVATE COLLECTION",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CinemaGoldLight.copy(alpha = 0.88f),
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 2.2.sp,
+                            maxLines = 1,
+                        )
+                        Text(
                             text = featured.title.get(lang),
                             style = MaterialTheme.typography.displayMedium,
                             color = CinemaIvory,
