@@ -21,19 +21,23 @@ val IbmPlexArabicFontFamily = FontFamily(
     Font(R.font.ibm_plex_sans_arabic, FontWeight.SemiBold),
 )
 
+// A restrained editorial serif for cinematic display headings; Arabic/body
+// typography remains on the bundled Arabic families for reliable shaping.
+private val EditorialDisplay = FontFamily.Serif
+
 val RokhouTypography = Typography(
     displayLarge = TextStyle(
-        fontFamily = TajawalFontFamily,
-        fontWeight = FontWeight.ExtraBold,
-        fontSize = 36.sp,
-        lineHeight = 42.sp,
-        letterSpacing = (-0.5).sp,
+        fontFamily = EditorialDisplay,
+        fontWeight = FontWeight.Normal,
+        fontSize = 38.sp,
+        lineHeight = 44.sp,
+        letterSpacing = 0.sp,
     ),
     displayMedium = TextStyle(
-        fontFamily = TajawalFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 28.sp,
-        lineHeight = 34.sp,
+        fontFamily = EditorialDisplay,
+        fontWeight = FontWeight.Normal,
+        fontSize = 30.sp,
+        lineHeight = 36.sp,
     ),
     headlineLarge = TextStyle(
         fontFamily = TajawalFontFamily,
@@ -48,10 +52,10 @@ val RokhouTypography = Typography(
         lineHeight = 26.sp,
     ),
     titleLarge = TextStyle(
-        fontFamily = TajawalFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
+        fontFamily = EditorialDisplay,
+        fontWeight = FontWeight.Medium,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
     ),
     titleMedium = TextStyle(
         fontFamily = TajawalFontFamily,
