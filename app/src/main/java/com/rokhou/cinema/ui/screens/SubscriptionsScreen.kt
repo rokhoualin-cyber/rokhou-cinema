@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import com.rokhou.cinema.model.Subscription
 import com.rokhou.cinema.model.SubscriptionStatus
 import com.rokhou.cinema.model.SubscriptionType
+import com.rokhou.cinema.data.parseSubscriptionText
 import com.rokhou.cinema.model.isValidHttpUrl
 import com.rokhou.cinema.ui.RokhouUiState
 import com.rokhou.cinema.ui.components.CinemaHairlineHeader
@@ -511,6 +512,31 @@ private fun SubscriptionFormDialog(
     var mac by remember { mutableStateOf(if (hideExistingCreds) "" else existing?.macAddress.orEmpty()) }
     var exp by remember { mutableStateOf(existing?.expiresAt.orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
+    var smartText by remember { mutableStateOf("") }
+    var smartMessage by remember { mutableStateOf<String?>(null) }
+
+    fun applySmart(raw: String, explicit: Boolean): Boolean {
+        val parsed = parseSubscriptionText(raw)
+        if (parsed == null) {
+            if (explicit) smartMessage = state.t("subs.smartFailed")
+            return false
+        }
+        if (name.isBlank() && parsed.name.isNotBlank()) name = parsed.name
+        type = parsed.type
+        when (parsed.type) {
+            SubscriptionType.XTREAM -> {
+                server = parsed.serverUrl; user = parsed.username; pass = parsed.password
+            }
+            SubscriptionType.M3U, SubscriptionType.M3U8 -> m3u = parsed.m3uUrl
+            SubscriptionType.STALKER -> {
+                server = parsed.serverUrl; mac = parsed.macAddress
+            }
+            else -> {}
+        }
+        error = null
+        smartMessage = state.t("subs.smartDetected")
+        return true
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -522,6 +548,23 @@ private fun SubscriptionFormDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                OutlinedTextField(
+                    value = smartText,
+                    onValueChange = { value ->
+                        smartText = value
+                        smartMessage = null
+                        if (value.trim().length >= 12) applySmart(value, false)
+                    },
+                    label = { Text(state.t("subs.smartTitle")) },
+                    placeholder = { Text(state.t("subs.smartPlaceholder"), style = MaterialTheme.typography.labelSmall) },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth().testTag("sub_form_smart"),
+                )
+                Text(state.t("subs.smartHint"), style = MaterialTheme.typography.labelSmall, color = CinemaSilver)
+                if (smartMessage != null) {
+                    Text(smartMessage!!, style = MaterialTheme.typography.labelSmall, color = CinemaGoldLight)
+                }
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it; error = null },

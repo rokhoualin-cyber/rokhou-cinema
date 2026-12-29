@@ -27,6 +27,7 @@ import com.rokhou.cinema.model.SeriesItem
 import com.rokhou.cinema.model.Subscription
 import com.rokhou.cinema.model.SubscriptionStatus
 import com.rokhou.cinema.model.SubscriptionType
+import com.rokhou.cinema.data.normalizeSubscriptionDraft
 import com.rokhou.cinema.model.UserProfile
 import com.rokhou.cinema.model.WatchProgress
 import com.rokhou.cinema.model.isValidHttpUrl
@@ -558,15 +559,20 @@ class RokhouViewModel(application: Application) : AndroidViewModel(application) 
             val safeM3u = if (existingById != null && m3uUrl.isBlank()) existingById.m3uUrl else m3uUrl.trim()
             val safeMac = if (existingById != null && macAddress.isBlank()) existingById.macAddress else macAddress.trim()
 
+            // Accept any pasted provider format: if the submitted values describe a recognizable
+            // subscription (Xtream link/credentials, M3U link, Stalker portal + MAC), normalize
+            // the type/fields so it is stored and played in the right mode.
+            val auto = normalizeSubscriptionDraft(type, serverUrl, username, password, m3uUrl, macAddress)
+            val finalType = auto?.type ?: type
             val candidate = Subscription(
                 id = id ?: UUID.randomUUID().toString(),
                 name = name.trim().ifBlank { existingById?.name ?: DefaultSubscriptionConfig.DEFAULT_SUB_NAME },
-                type = type,
-                serverUrl = safeServer,
-                username = safeUser,
-                password = safePass,
-                m3uUrl = safeM3u,
-                macAddress = safeMac,
+                type = finalType,
+                serverUrl = auto?.serverUrl?.takeIf { it.isNotBlank() } ?: safeServer,
+                username = auto?.username?.takeIf { it.isNotBlank() } ?: safeUser,
+                password = auto?.password?.takeIf { it.isNotBlank() } ?: safePass,
+                m3uUrl = auto?.m3uUrl?.takeIf { it.isNotBlank() } ?: safeM3u,
+                macAddress = auto?.macAddress?.takeIf { it.isNotBlank() } ?: safeMac,
                 expiresAt = expiresAt.trim(),
                 isBuiltIn = existingById?.isBuiltIn ?: false,
             )

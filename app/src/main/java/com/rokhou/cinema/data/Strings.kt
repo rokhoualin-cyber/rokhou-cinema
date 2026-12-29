@@ -104,6 +104,11 @@ object Strings {
         "subs.hintM3u8" to Triple("رابط بث مباشر .m3u8", "Lien de flux direct .m3u8", ".m3u8 live stream link"),
         "subs.hintStalker" to Triple("بوابة Stalker + عنوان MAC", "Portail Stalker + adresse MAC", "Stalker portal + MAC address"),
         "subs.validationError" to Triple("يرجى إدخال اسم الاشتراك ورابط صالح.", "Veuillez renseigner un nom et une URL valide.", "Please provide a name and a valid URL."),
+        "subs.smartTitle" to Triple("لصق اشتراك جاهز (اكتشاف تلقائي)", "Coller un abonnement (détection automatique)", "Paste a subscription (auto-detect)"),
+        "subs.smartHint" to Triple("الصق أي رابط أو رسالة اشتراك: M3U، Xtream (get.php، player_api.php، xtream://)، Stalker مع MAC، JSON أو QR.", "Collez n'importe quel lien ou message : M3U, Xtream (get.php, player_api.php, xtream://), Stalker + MAC, JSON ou QR.", "Paste any subscription link or message: M3U, Xtream (get.php, player_api.php, xtream://), Stalker + MAC, JSON or QR."),
+        "subs.smartPlaceholder" to Triple("http://host:8080/get.php?username=...&password=... أو رسالة المزوّد كاملة", "http://host:8080/get.php?username=...&password=... ou le message complet du fournisseur", "http://host:8080/get.php?username=...&password=... or the full provider message"),
+        "subs.smartFailed" to Triple("لم يتم التعرّف على اشتراك في هذا النص. تحقق من الرابط أو البيانات.", "Aucun abonnement reconnu dans ce texte. Vérifiez le lien ou les informations.", "No subscription recognized in this text. Check the link or details."),
+        "subs.smartDetected" to Triple("تم اكتشاف الاشتراك وملء الخانات. أكمل الناقص ثم احفظ.", "Abonnement détecté : champs remplis. Complétez si besoin puis enregistrez.", "Subscription detected — fields filled. Complete if needed, then save."),
 
         // Pair
         "pair.subtitle" to Triple("أدخل رمز الجلسة وبيانات اشتراك IPTV لحفظها على هذا الجهاز", "Saisissez le code de session et vos accès IPTV", "Enter the session code and IPTV details to save locally"),
