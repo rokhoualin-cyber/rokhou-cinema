@@ -37,6 +37,15 @@ jobs:
           test -s app/pnpm-lock.yaml
           test -s app/scripts/build-apk.sh
 
+      - name: Apply verified subscription storage fix
+        shell: bash
+        run: |
+          set -euo pipefail
+          TARGET="$(find app -type f -name 'SecureSubscriptionStorage.kt' -print -quit)"
+          test -n "$TARGET"
+          cp .github/patches/SecureSubscriptionStorage.kt "$TARGET"
+          grep -q 'vaultFile' "$TARGET"
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
