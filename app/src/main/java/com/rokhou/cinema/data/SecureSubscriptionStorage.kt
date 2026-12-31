@@ -67,12 +67,32 @@ class SecureSubscriptionStorage(private val context: Context) {
         val parent = vaultFile.parentFile ?: context.filesDir
         if (!parent.exists()) parent.mkdirs()
         val tmp = File(parent, "${vaultFile.name}.tmp")
+        val backup = File(parent, "${vaultFile.name}.bak")
+        // Keep a recoverable copy until the replacement is fully written. The old
+        // implementation deleted the live vault before rename, so a failed rename/copy
+        // could permanently erase every saved subscription.
         tmp.writeText(encrypted, Charsets.UTF_8)
-        if (vaultFile.exists()) vaultFile.delete()
-        if (!tmp.renameTo(vaultFile)) {
-            tmp.copyTo(vaultFile, overwrite = true)
-            tmp.delete()
+        if (vaultFile.exists()) {
+            if (backup.exists()) backup.delete()
+            vaultFile.copyTo(backup, overwrite = true)
         }
+        val committed = runCatching {
+            if (tmp.renameTo(vaultFile)) {
+                true
+            } else {
+                tmp.copyTo(vaultFile, overwrite = true)
+                tmp.delete()
+                true
+            }
+        }.getOrDefault(false)
+        if (!committed) {
+            if (backup.exists()) {
+                runCatching { backup.copyTo(vaultFile, overwrite = true) }
+            }
+            tmp.delete()
+            throw IllegalStateException("Impossible d'enregistrer le coffre des abonnements")
+        }
+        backup.delete()
         loadedFromDisk = true
         _subscriptions.value = list
     }
